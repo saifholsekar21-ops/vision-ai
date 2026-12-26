@@ -149,6 +149,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     const enabled = !soundEnabledRef.current;
     soundEnabledRef.current = enabled;
     setSoundEnabled(enabled);
+    if (enabled) previousLabelsRef.current.clear();
     if (!enabled) return;
 
     try {
