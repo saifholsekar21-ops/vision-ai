@@ -177,6 +177,7 @@ export default function CameraVision() {
   const lastCompletedAt = useRef(0);
   const fpsAverage = useRef(0);
   const lastMemoryCheckAt = useRef(0);
+  const modelLoadStartedAt = useRef(0);
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -188,6 +189,7 @@ export default function CameraVision() {
   const [inferenceFps, setInferenceFps] = useState(0);
   const [memoryUsageMB, setMemoryUsageMB] = useState<number | null>(null);
   const [memoryMetricLabel, setMemoryMetricLabel] = useState('MEMORY');
+  const [modelLoadMs, setModelLoadMs] = useState(0);
   const averageInferenceMs = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [modelReady, setModelReady] = useState(false);
@@ -244,6 +246,7 @@ export default function CameraVision() {
     setInferenceFps(0);
     setMemoryUsageMB(null);
     setMemoryMetricLabel('MEMORY');
+    setModelLoadMs(0);
     processingRef.current = false;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
@@ -337,6 +340,8 @@ export default function CameraVision() {
       setInferenceFps(0);
       setMemoryUsageMB(null);
       setMemoryMetricLabel('MEMORY');
+      setModelLoadMs(0);
+      modelLoadStartedAt.current = performance.now();
 
       setEngine('Initializing segmentation engine…');
       const [{ initializeOnnxRuntimeWeb, Yolo }, modelBytes] = await Promise.all([runtimePromise, modelBytesPromise]);
@@ -389,6 +394,7 @@ export default function CameraVision() {
       }
 
       modelRef.current = model;
+      setModelLoadMs(Math.round(performance.now() - modelLoadStartedAt.current));
       setModelReady(true);
       setStarting(false);
       setEngine((current) => current.includes('WASM') ? current : 'RF-DETR Seg Nano · WebGPU');
@@ -577,6 +583,7 @@ export default function CameraVision() {
             <div><small>INFERENCE FPS</small><strong>{inferenceFps > 0 ? inferenceFps.toFixed(1) : '—'}</strong></div>
             <div><small>LATENCY</small><strong>{inferenceMs > 0 ? `${inferenceMs} ms` : '—'}</strong></div>
             <div><small>{memoryMetricLabel}</small><strong>{memoryUsageMB !== null ? `${memoryUsageMB} MB` : 'N/A'}</strong></div>
+            <div><small>MODEL READY</small><strong>{modelLoadMs > 0 ? `${(modelLoadMs / 1000).toFixed(1)} s` : '—'}</strong></div>
           </div>
           <p className="metrics-footnote">FPS counts completed inference cycles. Memory is a browser tab estimate where supported, otherwise JS heap; GPU VRAM is not exposed.</p>
           <p className="saved-events">{savedEvents} new object classes detected this session</p>
