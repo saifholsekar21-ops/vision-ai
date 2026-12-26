@@ -54,12 +54,9 @@ async function loadModelBytes(signal: AbortSignal, onProgress: (percent: number)
     reader.releaseLock();
   }
 
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
+  // Blob assembles the streamed chunks without an additional JS copy loop.
+  // This reduces temporary allocations for the ~123 MB model download.
+  const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
   onProgress(100);
   return bytes;
 }
@@ -177,6 +174,9 @@ export default function CameraVision() {
   const startAbortRef = useRef<AbortController | null>(null);
   const lastUiUpdateAt = useRef(0);
   const lastDetectionSignature = useRef('');
+  const lastCompletedAt = useRef(0);
+  const fpsAverage = useRef(0);
+  const lastMemoryCheckAt = useRef(0);
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -185,6 +185,8 @@ export default function CameraVision() {
   const [engine, setEngine] = useState('Not initialized');
   const [savedEvents, setSavedEvents] = useState(0);
   const [inferenceMs, setInferenceMs] = useState(0);
+  const [inferenceFps, setInferenceFps] = useState(0);
+  const [memoryUsageMB, setMemoryUsageMB] = useState<number | null>(null);
   const averageInferenceMs = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [modelReady, setModelReady] = useState(false);
@@ -237,6 +239,8 @@ export default function CameraVision() {
     setStarting(false);
     setModelReady(false);
     setModelProgress(0);
+    setInferenceFps(0);
+    setMemoryUsageMB(null);
     processingRef.current = false;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
@@ -322,8 +326,13 @@ export default function CameraVision() {
 
       lastInferenceAt.current = 0;
       lastUiUpdateAt.current = 0;
+      lastCompletedAt.current = 0;
+      lastMemoryCheckAt.current = 0;
+      fpsAverage.current = 0;
       averageInferenceMs.current = 0;
       setInferenceMs(0);
+      setInferenceFps(0);
+      setMemoryUsageMB(null);
 
       setEngine('Initializing segmentation engine…');
       const [{ initializeOnnxRuntimeWeb, Yolo }, modelBytes] = await Promise.all([runtimePromise, modelBytesPromise]);
@@ -371,6 +380,16 @@ export default function CameraVision() {
       setEngine((current) => current.includes('WASM') ? current : 'RF-DETR Seg Nano · WebGPU');
       runningRef.current = true;
 
+      // Adapt the inference cadence to the device instead of forcing a fixed 15 FPS.
+      // deviceMemory is optional and is only used as a conservative scheduling hint.
+      const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+      const hardwareThreads = navigator.hardwareConcurrency || 4;
+      const baseInferenceInterval = deviceMemory <= 2 || hardwareThreads <= 4
+        ? 150
+        : deviceMemory <= 4 || hardwareThreads <= 6
+          ? 100
+          : 66;
+
       const drawLoop = async () => {
         const currentVideo = videoRef.current;
         const canvas = canvasRef.current;
@@ -378,8 +397,13 @@ export default function CameraVision() {
         if (!runningRef.current || !currentVideo || !canvas || !activeModel) return;
 
         const now = performance.now();
-        if (!processingRef.current && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-            currentVideo.videoWidth > 0 && now - lastInferenceAt.current >= 66) {
+        const adaptiveInterval = Math.max(
+          baseInferenceInterval,
+          Math.min(1000, averageInferenceMs.current * 1.25),
+        );
+        const pageVisible = document.visibilityState === 'visible';
+        if (pageVisible && !processingRef.current && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            currentVideo.videoWidth > 0 && now - lastInferenceAt.current >= adaptiveInterval) {
           processingRef.current = true;
           lastInferenceAt.current = now;
           try {
@@ -421,6 +445,30 @@ export default function CameraVision() {
               }));
               const signature = next.map((item) => `${item.label}:${Math.round(item.score * 100)}`).join('|');
               const completedAt = performance.now();
+              if (lastCompletedAt.current > 0) {
+                const elapsed = completedAt - lastCompletedAt.current;
+                if (elapsed > 0) {
+                  const instantFps = 1000 / elapsed;
+                  fpsAverage.current = fpsAverage.current === 0
+                    ? instantFps
+                    : fpsAverage.current * 0.75 + instantFps * 0.25;
+                }
+              }
+              lastCompletedAt.current = completedAt;
+
+              // JS heap is exposed by Chromium-based browsers only; it is not GPU memory.
+              if (completedAt - lastMemoryCheckAt.current >= 2000) {
+                const heap = (performance as Performance & {
+                  memory?: { usedJSHeapSize?: number };
+                }).memory;
+                setMemoryUsageMB(
+                  typeof heap?.usedJSHeapSize === 'number'
+                    ? Math.round(heap.usedJSHeapSize / (1024 * 1024))
+                    : null,
+                );
+                lastMemoryCheckAt.current = completedAt;
+              }
+
               // Avoid re-rendering the whole camera workspace on every inference frame.
               if (completedAt - lastUiUpdateAt.current >= 500) {
                 if (signature !== lastDetectionSignature.current) {
@@ -428,6 +476,7 @@ export default function CameraVision() {
                   lastDetectionSignature.current = signature;
                 }
                 setInferenceMs(Math.round(averageInferenceMs.current));
+                setInferenceFps(Math.round(fpsAverage.current * 10) / 10);
                 lastUiUpdateAt.current = completedAt;
               }
 
@@ -496,7 +545,12 @@ export default function CameraVision() {
           <p>Individual object masks in the latest frame.</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>{running && !modelReady && <p className="saved-events">Model download {modelProgress}% · first load can take a while; later loads use the browser cache.</p>}
-          <p className="saved-events">{inferenceMs ? `Inference latency · ${inferenceMs} ms` : 'Inference latency · waiting for first frame'}</p>
+          <div className="performance-metrics">
+            <div><small>INFERENCE FPS</small><strong>{inferenceFps > 0 ? inferenceFps.toFixed(1) : '—'}</strong></div>
+            <div><small>LATENCY</small><strong>{inferenceMs > 0 ? `${inferenceMs} ms` : '—'}</strong></div>
+            <div><small>JS HEAP</small><strong>{memoryUsageMB !== null ? `${memoryUsageMB} MB` : 'N/A'}</strong></div>
+          </div>
+          <p className="metrics-footnote">FPS is measured from completed inference cycles. Heap is browser-reported JavaScript memory, not GPU memory.</p>
           <p className="saved-events">{savedEvents} new object classes detected this session</p>
         </div>
         <div className="panel">
