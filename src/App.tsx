@@ -85,12 +85,13 @@ export default function App() {
               <p>Supabase Auth and workspace-scoped database access are connected. Camera inference runs locally in your browser; frames are not uploaded to the VISION AI backend.</p>
               <ul>
                 <li>Supabase Auth · Connected</li><li>Workspace membership · Connected</li><li>Tenant RLS · Enabled and previously verified</li>
-                <li>Browser object detection · MediaPipe integration added</li><li>NVIDIA NIM contextual analysis · Backend integration pending</li>
+                <li>Browser object detection · MediaPipe integration added</li><li>Detection sessions and events · Saved to Supabase</li>
+                <li>NVIDIA NIM contextual analysis · Backend integration pending</li>
               </ul>
               <button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>
             </section>
           </>
-        ) : <CameraVision />}
+        ) : <CameraVision workspaceId={workspace.id} userId={user.id} />}
       </main>
     </div>
   );
