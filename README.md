@@ -1,62 +1,77 @@
 # VISION AI
 
-A standalone, browser-only computer-vision application built with React, TypeScript, Vite and RF-DETR Seg Nano.
+VISION AI combines private, browser-local computer vision with a separate developer API platform.
 
-## Current capabilities
+## Application capabilities
 
-- No account, authentication provider, database, backend or server API required
-- Camera preview appears as soon as browser permission is granted; model loading happens after the preview starts
-- Live instance segmentation with RF-DETR Seg Nano
-- Per-object pixel masks and shape-following contours without rectangular bounding-box overlays
-- WebGPU-preferred inference with WASM fallback
-- Lower-resolution camera capture to reduce preview and mask-rendering overhead
-- Segmentation model cached by the browser after its first download
-- Device-aware adaptive inference scheduling based on reported RAM/CPU hints and measured inference duration, with no overlapping inference
-- Live completed-inference FPS, smoothed inference latency, model startup duration and browser-reported memory telemetry (where supported)
-- Detection labels, confidence scores and session-only statistics held in memory
-- Optional locally generated detection sound, off by default
+- Live instance segmentation using RF-DETR Seg Nano ONNX.
+- WebGPU-preferred inference with WASM fallback.
+- Adaptive browser inference scheduling and live performance telemetry.
+- Camera capture and segmentation remain local to the browser.
+- Neon Managed Better Auth sign-in (email/password and GitHub OAuth).
+- Developer dashboard for API key creation, listing, revocation and request usage.
+- Separate Node.js API service deployed on Render.
+- Neon PostgreSQL stores API key hashes, metadata, rate-limit buckets and request logs.
 
 ## Architecture
 
-- **Web app:** React + TypeScript + Vite, deployable to Vercel as a static site
-- **Live segmentation:** RF-DETR Seg Nano ONNX in the browser using `yolo-onnx-web`
-- **Storage:** none; detection statistics reset when the page is refreshed or closed
+- **Web application:** React 19, TypeScript and Vite, deployed on Vercel.
+- **Local vision:** RF-DETR Seg Nano ONNX through `yolo-onnx-web`; frames are processed in the browser.
+- **Authentication:** Neon Managed Better Auth. The frontend obtains a short-lived JWT for dashboard requests.
+- **Application database:** Neon PostgreSQL. API keys are stored as SHA-256 digests, never plaintext.
+- **Developer API:** Express service in `server/`, deployed separately from the browser app.
+- **Hosted inference:** not yet enabled. The API service currently validates credentials and exposes a model catalogue, while `POST /v1/inference` returns an explicit 501 until server-side RF-DETR inference is ported and parity-tested.
 
-Camera frames and continuous segmentation stay in the browser. No camera frames or detection metadata are sent to a backend.
+## API key security
+
+- Keys use a high-entropy random secret with the `vai_` prefix.
+- Plaintext is returned only in the create response and displayed once in the dashboard.
+- Neon stores only the SHA-256 hash, a short display prefix and metadata.
+- Key lookup is hash-based; revoked keys are rejected.
+- Each key belongs to the authenticated Neon user. Project ownership tables are present for a future project-scoped key workflow.
+- A per-key PostgreSQL-backed fixed-window rate limit is enforced.
+- API-key requests are recorded with route, method, status and duration.
+
+Keep API keys on trusted servers. Never place them in frontend code, mobile apps, source control or public logs.
+
+## Developer API service
+
+See [server/README.md](server/README.md) for environment variables and endpoint details.
+
+Apply [server/db/schema.sql](server/db/schema.sql) to the target Neon branch before starting the API service.
+
+### Endpoints
+
+- `GET /health` — database-backed health check.
+- `GET /dashboard/keys` — list keys for the signed-in user.
+- `POST /dashboard/keys` — create a key (plaintext returned once).
+- `POST /dashboard/keys/:id/revoke` — revoke an owned key.
+- `GET /dashboard/usage` — request totals and recent activity.
+- `GET /v1/models` — API-key authenticated model catalogue.
+- `POST /v1/inference` — reserved for hosted inference; currently returns 501.
 
 ## Local setup
 
+### Web application
+
 1. Install Node.js 20 or newer.
 2. Run `npm install`.
-3. Run `npm run dev` and open the local Vite URL.
-4. Run `npm run typecheck` and `npm run build` before submitting changes.
+3. Set `VITE_NEON_AUTH_URL` and `VITE_API_BASE_URL` in `.env.local`.
+4. Run `npm run dev`.
+5. Run `npm run typecheck` and `npm run build`.
 
-No environment variables or API keys are required.
+### API service
 
-## Camera performance notes
-
-- The camera preview starts before the segmentation model is downloaded or initialized.
-- The first model download is approximately 123 MB. The app stores a copy in browser Cache Storage when available, and subsequent starts can reuse the cached model.
-- The camera requests a stream capped at 640×480 (with browser-selected fallbacks), reducing camera decode and mask-rendering work compared with HD capture.
-- Inference scheduling adapts to device memory/CPU hints and the observed inference duration. It deliberately slows the sampling cadence when the device cannot keep up, rather than queueing frames and making the interface less responsive.
-- The live FPS metric counts completed inference cycles; latency is the smoothed `RunSegmentation` duration; model-ready time includes model download/runtime initialization. The memory metric uses `performance.measureUserAgentSpecificMemory()` where permitted, falling back to Chromium's `performance.memory`. The browser estimate/JS heap is not GPU VRAM; unsupported browsers show `N/A`.
-- The current model remains FP32. Alternative quantized exports are not enabled because model/runtime compatibility and mask parity have not been verified in this app. A smaller file alone is not proof of faster or equivalent browser segmentation.
-- WebGPU is preferred when supported. WASM is the compatibility fallback and can be substantially slower, especially on mobile or older hardware.
-- Actual inference speed depends on the device, browser, GPU driver, thermal state and execution provider. No fixed FPS guarantee is made. Use the live metrics on each target device; they are runtime measurements, not pre-deployment benchmark claims.
+1. Change to `server/`.
+2. Install dependencies with `npm install`.
+3. Copy `.env.example` to `.env` and configure the required values.
+4. Apply `db/schema.sql` to your Neon application database.
+5. Run `npm start`.
 
 ## Privacy and limitations
 
-- Camera access is explicit and can be stopped at any time.
-- Live RF-DETR inference and detection statistics run locally in the browser.
-- No authentication, database, analytics service, telemetry endpoint or cloud storage is configured by this app.
-- The model itself is downloaded from Hugging Face on first use; the app does not upload camera frames or detection results.
-- The COCO-trained RF-DETR model recognizes a fixed set of categories, not every object in the world.
-- Detection sound is generated locally by the browser and is off by default.
-
-## Deployment
-
-Deploy the repository to Vercel using the Vite preset, `npm run build` as the build command and `dist` as the output directory. No environment variables are needed.
-
-## Open-source components
-
-See [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) for upstream repositories, licenses and model notes. ByteTrack is a possible future tracking layer for stable object IDs; it does not make the segmentation model itself run faster.
+- The live camera workflow does not upload camera frames or detection metadata.
+- Signing in does not activate remote camera processing.
+- The local RF-DETR model is approximately 123 MB and is cached by the browser when supported.
+- Hosted inference is a separate feature and is not represented as production-ready until server-side model execution, output decoding and parity tests pass.
+- API usage metrics reflect requests received by the hosted API service, not browser-local inference.
