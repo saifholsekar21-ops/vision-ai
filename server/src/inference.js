@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, rename, stat, unlink } from "node:fs/promises";
+import { rename, stat, unlink } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import os from "node:os";
@@ -122,7 +122,8 @@ export async function preprocessImage(imageBuffer) {
     tensor[plane + i] = (data[i * 3 + 1] / 255 - MEAN[1]) / STD[1];
     tensor[plane * 2 + i] = (data[i * 3 + 2] / 255 - MEAN[2]) / STD[2];
   }
-  return { tensor, width: metadata.width, height: metadata.height };
+  const swapped = metadata.orientation >= 5 && metadata.orientation <= 8;
+  return { tensor, width: swapped ? metadata.height : metadata.width, height: swapped ? metadata.width : metadata.height };
 }
 
 let sessionPromise;
