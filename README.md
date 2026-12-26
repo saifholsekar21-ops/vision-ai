@@ -1,77 +1,143 @@
 # VISION AI
 
-VISION AI combines private, browser-local computer vision with a separate developer API platform.
+VISION AI is an open-source computer-vision application with two distinct execution modes:
 
-## Application capabilities
+1. **Private browser-local vision:** live camera segmentation runs on the user's device. Camera frames are not uploaded.
+2. **Developer inference API:** an authenticated API accepts still images and runs RF-DETR Seg Nano on a separate server when hosted inference is enabled.
 
-- Live instance segmentation using RF-DETR Seg Nano ONNX.
-- WebGPU-preferred inference with WASM fallback.
-- Adaptive browser inference scheduling and live performance telemetry.
-- Camera capture and segmentation remain local to the browser.
-- Neon Managed Better Auth sign-in (email/password and GitHub OAuth).
-- Developer dashboard for API key creation, listing, revocation and request usage.
-- Separate Node.js API service deployed on Render.
-- Neon PostgreSQL stores API key hashes, metadata, rate-limit buckets and request logs.
+## Current status
+
+- Browser-local camera segmentation: implemented.
+- Neon Managed Better Auth (email/password and GitHub OAuth): integrated; verify provider credentials and callback configuration in your own deployment.
+- Developer dashboard and API key lifecycle: implemented.
+- Neon PostgreSQL usage records and per-key rate limiting: implemented.
+- Render API service: deployed.
+- Server-side RF-DETR ONNX runner: implemented behind the `INFERENCE_ENABLED` deployment flag.
+- Production inference parity, load, and memory testing: still required before a public hosted-inference launch.
+
+The hosted model is 122,833,543 bytes. The service downloads it on first inference, verifies its SHA-256 digest, and caches it in the instance's temporary directory. Temporary files can be lost when a host restarts. A production deployment needs suitable memory/CPU or GPU capacity and a persistent model cache. Do not enable hosted inference on an undersized instance.
 
 ## Architecture
 
-- **Web application:** React 19, TypeScript and Vite, deployed on Vercel.
-- **Local vision:** RF-DETR Seg Nano ONNX through `yolo-onnx-web`; frames are processed in the browser.
-- **Authentication:** Neon Managed Better Auth. The frontend obtains a short-lived JWT for dashboard requests.
-- **Application database:** Neon PostgreSQL. API keys are stored as SHA-256 digests, never plaintext.
-- **Developer API:** Express service in `server/`, deployed separately from the browser app.
-- **Hosted inference:** not yet enabled. The API service currently validates credentials and exposes a model catalogue, while `POST /v1/inference` returns an explicit 501 until server-side RF-DETR inference is ported and parity-tested.
+- **Web app:** React 19, TypeScript, Vite, deployed on Vercel.
+- **Local inference:** RF-DETR Seg Nano ONNX through `yolo-onnx-web`, using WebGPU where available and WASM fallback.
+- **Authentication:** Neon Managed Better Auth.
+- **Database:** Neon PostgreSQL. API keys are stored as SHA-256 hashes only.
+- **API:** Node.js 20+, Express, ONNX Runtime Node and Sharp, deployed separately on Render.
+- **Model:** RF-DETR Seg Nano COCO ONNX. The model is Apache-2.0; see `THIRD_PARTY_NOTICES.md`.
 
-## API key security
+## Hosted API
 
-- Keys use a high-entropy random secret with the `vai_` prefix.
-- Plaintext is returned only in the create response and displayed once in the dashboard.
-- Neon stores only the SHA-256 hash, a short display prefix and metadata.
-- Key lookup is hash-based; revoked keys are rejected.
-- Each key belongs to the authenticated Neon user. Project ownership tables are present for a future project-scoped key workflow.
-- A per-key PostgreSQL-backed fixed-window rate limit is enforced.
-- API-key requests are recorded with route, method, status and duration.
+Base URL: configure `VITE_API_BASE_URL` to your API service.
 
-Keep API keys on trusted servers. Never place them in frontend code, mobile apps, source control or public logs.
+All API-key requests use:
 
-## Developer API service
+```http
+Authorization: Bearer vai_your_api_key
+```
 
-See [server/README.md](server/README.md) for environment variables and endpoint details.
+### List models
 
-Apply [server/db/schema.sql](server/db/schema.sql) to the target Neon branch before starting the API service.
+```bash
+curl https://YOUR_API_HOST/v1/models \
+  -H "Authorization: Bearer $VISION_AI_API_KEY"
+```
 
-### Endpoints
+### Run segmentation
 
-- `GET /health` — database-backed health check.
-- `GET /dashboard/keys` — list keys for the signed-in user.
-- `POST /dashboard/keys` — create a key (plaintext returned once).
-- `POST /dashboard/keys/:id/revoke` — revoke an owned key.
-- `GET /dashboard/usage` — request totals and recent activity.
-- `GET /v1/models` — API-key authenticated model catalogue.
-- `POST /v1/inference` — reserved for hosted inference; currently returns 501.
+Send a JPEG, PNG or WebP as the raw request body (maximum 8 MB):
 
-## Local setup
+```bash
+curl https://YOUR_API_HOST/v1/inference \
+  -H "Authorization: Bearer $VISION_AI_API_KEY" \
+  -H "Content-Type: image/jpeg" \
+  --data-binary @image.jpg
+```
 
-### Web application
+Or send JSON with a base64-encoded image:
 
-1. Install Node.js 20 or newer.
-2. Run `npm install`.
-3. Set `VITE_NEON_AUTH_URL` and `VITE_API_BASE_URL` in `.env.local`.
-4. Run `npm run dev`.
-5. Run `npm run typecheck` and `npm run build`.
+```json
+{
+  "image_base64": "BASE64_ENCODED_IMAGE",
+  "threshold": 0.5,
+  "max_detections": 100
+}
+```
+
+The response contains:
+- `data[].class_id`, `label`, and `score`
+- `bbox_xyxy`: pixel coordinates in the original image
+- `mask`: 78×78 binary mask encoded as base64 `uint8` values (0 or 1)
+- `usage.inference_ms` and `usage.detections`
+
+The endpoint processes still images, not live camera streams. It does not store the uploaded image. Do not send sensitive images unless your deployment's privacy and retention policy permits it.
+
+### API endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Database-backed service health |
+| GET | `/dashboard/keys` | List the signed-in user's API keys |
+| POST | `/dashboard/keys` | Create an API key; plaintext returned once |
+| POST | `/dashboard/keys/:id/revoke` | Revoke an owned key |
+| GET | `/dashboard/usage` | Request counts and recent activity |
+| GET | `/v1/models` | API-key authenticated model catalogue |
+| POST | `/v1/inference` | API-key authenticated image segmentation |
+
+## Configuration
+
+### Web app
+
+Copy `.env.example` to `.env.local`:
+
+- `VITE_NEON_AUTH_URL`: Neon Managed Auth endpoint.
+- `VITE_API_BASE_URL`: hosted API base URL.
 
 ### API service
 
-1. Change to `server/`.
-2. Install dependencies with `npm install`.
-3. Copy `.env.example` to `.env` and configure the required values.
-4. Apply `db/schema.sql` to your Neon application database.
-5. Run `npm start`.
+Copy `server/.env.example` to `server/.env`:
 
-## Privacy and limitations
+- `DATABASE_URL`: Neon application database connection string.
+- `AUTH_JWKS_URL`: Neon Auth JWKS endpoint.
+- `AUTH_ISSUER`: optional exact issuer constraint.
+- `APP_ORIGINS`: comma-separated allowed browser origins; configure explicitly.
+- `API_KEY_RATE_LIMIT_PER_MINUTE`: per-key request limit.
+- `INFERENCE_ENABLED`: set to `true` only after the service has enough memory/CPU and the model integration has passed validation.
+- `RFDETR_MODEL_URL` and `RFDETR_MODEL_SHA256`: optional model URL and pinned SHA-256.
+- `ORT_NUM_THREADS`: CPU inference thread count (default 2).
 
-- The live camera workflow does not upload camera frames or detection metadata.
-- Signing in does not activate remote camera processing.
-- The local RF-DETR model is approximately 123 MB and is cached by the browser when supported.
-- Hosted inference is a separate feature and is not represented as production-ready until server-side model execution, output decoding and parity tests pass.
-- API usage metrics reflect requests received by the hosted API service, not browser-local inference.
+Apply `server/db/schema.sql` to the Neon application branch before starting the API.
+
+## Local development
+
+Web app:
+
+```bash
+npm install
+npm run typecheck
+npm run build
+npm run dev
+```
+
+API service:
+
+```bash
+cd server
+npm install
+npm test
+npm start
+```
+
+The API service runs its unit tests before starting.
+
+## Security
+
+- Never put API keys or database credentials in Vite environment variables, frontend code, or Git.
+- API keys are random secrets; only SHA-256 hashes are stored.
+- Revoke any key that was exposed in a chat, issue, screenshot, log, or commit.
+- Use HTTPS, explicit CORS origins, a production Neon branch, backups, and a deployment with enough resources.
+- Review `SECURITY.md` before deploying publicly.
+
+## License
+
+The original VISION AI application code is MIT licensed. Third-party packages and model weights retain their own licenses; see `THIRD_PARTY_NOTICES.md`.
