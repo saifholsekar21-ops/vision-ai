@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import { useAuth } from './hooks/useAuth';
 import AuthScreen from './components/AuthScreen';
 import WorkspaceSetup from './components/WorkspaceSetup';
-import CameraVision from './components/CameraVision';
+const CameraVision = lazy(() => import('./components/CameraVision'));
 import type { Workspace } from './types/database';
 
 type Section = 'overview' | 'live';
@@ -102,7 +102,7 @@ export default function App() {
               <button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>
             </section>
           </>
-        ) : <CameraVision workspaceId={workspace.id} userId={user.id} />}
+        ) : <Suspense fallback={<div className="loading">VISION AI · Loading camera workspace…</div>}><CameraVision workspaceId={workspace.id} userId={user.id} /></Suspense>}
       </main>
     </div>
   );
