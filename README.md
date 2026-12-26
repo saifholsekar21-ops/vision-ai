@@ -1,11 +1,10 @@
 # VISION AI
 
-A browser-first computer-vision workspace built with React, TypeScript, Vite, Supabase and RF-DETR Seg Nano.
+A standalone, browser-only computer-vision application built with React, TypeScript, Vite and RF-DETR Seg Nano.
 
 ## Current capabilities
 
-- Supabase email/password authentication, workspace setup and password recovery
-- Workspace-scoped data access protected by Supabase Row Level Security
+- No account, authentication provider, database, backend or server API required
 - Camera preview appears as soon as browser permission is granted; model loading happens after the preview starts
 - Live instance segmentation with RF-DETR Seg Nano
 - Per-object pixel masks and shape-following contours without rectangular bounding-box overlays
@@ -13,25 +12,25 @@ A browser-first computer-vision workspace built with React, TypeScript, Vite, Su
 - Lower-resolution camera capture to reduce preview and mask-rendering overhead
 - Segmentation model cached by the browser after its first download
 - Adaptive frame scheduling with inference-latency reporting and no parallel inference on the same stream
-- Detection labels, confidence scores, and workspace-scoped event metadata
+- Detection labels, confidence scores and session-only statistics held in memory
 - Optional locally generated detection sound, off by default
 
 ## Architecture
 
-- **Web app:** React + TypeScript + Vite on Vercel
-- **Auth and metadata:** Supabase with workspace-scoped RLS
+- **Web app:** React + TypeScript + Vite, deployable to Vercel as a static site
 - **Live segmentation:** RF-DETR Seg Nano ONNX in the browser using `yolo-onnx-web`
+- **Storage:** none; detection statistics reset when the page is refreshed or closed
 
-The camera stream and continuous segmentation stay in the browser. Camera frames are not uploaded. Only detection metadata and simplified contours are stored in Supabase.
+Camera frames and continuous segmentation stay in the browser. No camera frames or detection metadata are sent to a backend.
 
 ## Local setup
 
 1. Install Node.js 20 or newer.
-2. Copy `.env.example` to `.env.local`.
-3. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the Supabase project URL and publishable key.
-4. Run `npm install`.
-5. Run `npm run dev` and open the local Vite URL.
-6. Run `npm run typecheck` and `npm run build` before submitting changes.
+2. Run `npm install`.
+3. Run `npm run dev` and open the local Vite URL.
+4. Run `npm run typecheck` and `npm run build` before submitting changes.
+
+No environment variables or API keys are required.
 
 ## Camera performance notes
 
@@ -44,25 +43,15 @@ The camera stream and continuous segmentation stay in the browser. Camera frames
 ## Privacy and limitations
 
 - Camera access is explicit and can be stopped at any time.
-- Live RF-DETR inference runs on the device; camera frames are not continuously uploaded.
+- Live RF-DETR inference and detection statistics run locally in the browser.
+- No authentication, database, analytics service, telemetry endpoint or cloud storage is configured by this app.
+- The model itself is downloaded from Hugging Face on first use; the app does not upload camera frames or detection results.
 - The COCO-trained RF-DETR model recognizes a fixed set of categories, not every object in the world.
 - Detection sound is generated locally by the browser and is off by default.
-- Only the Supabase publishable key belongs in browser code. Never expose a Supabase secret/service-role key.
 
-## Authentication configuration
+## Deployment
 
-In Supabase **Authentication → URL Configuration**, set the Site URL to the production app URL:
-
-`https://vision-ai-alpha-three.vercel.app`
-
-Add these Redirect URLs:
-
-- `https://vision-ai-alpha-three.vercel.app/**`
-- `https://vision-ai-git-main-saifholsekar21-1008s-projects.vercel.app/**`
-- `https://*-saifholsekar21-1008s-projects.vercel.app/**`
-- `http://localhost:5173/**`
-
-The production Site URL and exact production redirect should remain explicit; the wildcard is for Vercel previews. Confirm these values in the Supabase dashboard before treating email confirmation and password recovery as production-tested.
+Deploy the repository to Vercel using the Vite preset, `npm run build` as the build command and `dist` as the output directory. No environment variables are needed.
 
 ## Open-source components
 
