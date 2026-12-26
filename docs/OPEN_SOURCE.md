@@ -27,9 +27,7 @@ VISION AI integrates maintained upstream projects as dependencies instead of bul
 
 ## Instance segmentation
 
-- **Current live engine:** RF-DETR Seg Nano via `yolo-onnx-web`; do not run a second detector in parallel by default. The camera loop now permits inference to start as soon as the previous frame completes, with an 66 ms scheduling floor (the actual FPS remains limited by model latency and device capability).
-
-## Instance segmentation (in progress)
+- **Current live engine:** RF-DETR Seg Nano via `yolo-onnx-web`; do not run a second detector in parallel by default. The camera loop permits inference to start as soon as the previous frame completes, with a 66 ms scheduling floor (the actual FPS remains limited by model latency and device capability).
 
 - **RF-DETR Seg Nano** — Apache-2.0 model weights from Roboflow, exported to ONNX for browser inference.
   - Upstream architecture and training/export: https://github.com/roboflow/rf-detr
