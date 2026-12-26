@@ -35,3 +35,8 @@ VISION AI integrates focused upstream packages rather than bulk-copying reposito
 - Input size: 312×312; the model is optimized for a small set of COCO classes rather than open-vocabulary recognition.
 - The camera view uses per-instance masks and contours rather than rectangular bounding boxes.
 - A future open-vocabulary segmenter would be a separate model choice and must be evaluated for latency, memory, browser support and licensing before adoption.
+
+
+## Application architecture
+
+VISION AI is a standalone browser-only app. It has no Supabase SDK, authentication, database, backend API, telemetry or cloud persistence. Inference and session statistics stay in the browser.
