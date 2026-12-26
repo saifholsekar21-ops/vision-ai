@@ -122,6 +122,8 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const [detections, setDetections] = useState<DetectionItem[]>([]);
   const [engine, setEngine] = useState('Not initialized');
   const [savedEvents, setSavedEvents] = useState(0);
+  const [inferenceMs, setInferenceMs] = useState(0);
+  const averageInferenceMs = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [nvidiaPrompt, setNvidiaPrompt] = useState('List the visible objects, including everyday items and animals.');
   const [nvidiaBusy, setNvidiaBusy] = useState(false);
@@ -315,6 +317,9 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       sessionIdRef.current = session.id;
 
       setEngine('Downloading instance-segmentation model (first run)…');
+      lastInferenceAt.current = 0;
+      averageInferenceMs.current = 0;
+      setInferenceMs(0);
       const modelResponse = await fetch(MODEL_URL);
       if (!modelResponse.ok) throw new Error(`Could not download segmentation model: HTTP ${modelResponse.status}`);
       const modelBytes = new Uint8Array(await modelResponse.arrayBuffer());
@@ -356,11 +361,17 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         if (!runningRef.current || !currentVideo || !canvas || !activeModel) return;
         const now = performance.now();
         if (!processingRef.current && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-            currentVideo.videoWidth > 0 && now - lastInferenceAt.current >= 160) {
+            currentVideo.videoWidth > 0 && now - lastInferenceAt.current >= 66) {
           processingRef.current = true;
           lastInferenceAt.current = now;
           try {
+            const inferenceStartedAt = performance.now();
             const results = await activeModel.RunSegmentation(currentVideo, 0.35, 0.5, 0.7);
+            const duration = performance.now() - inferenceStartedAt;
+            averageInferenceMs.current = averageInferenceMs.current === 0
+              ? duration
+              : averageInferenceMs.current * 0.8 + duration * 0.2;
+            setInferenceMs(Math.round(averageInferenceMs.current));
             if (runningRef.current && modelRef.current === activeModel) {
               if (canvas.width !== currentVideo.videoWidth || canvas.height !== currentVideo.videoHeight) {
                 canvas.width = currentVideo.videoWidth;
@@ -500,6 +511,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
           <p>Individual object masks in the latest frame.</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>
+          <p className="saved-events">{inferenceMs ? `Inference latency · ${inferenceMs} ms` : 'Inference latency · waiting for first frame'}</p>
           <p className="saved-events">{savedEvents} event records saved in this session</p>
         </div>
         <div className="panel">
