@@ -10,6 +10,7 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
     "@supabase/supabase-js": "^2.90.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
