@@ -56,6 +56,7 @@ const requireApiKey = wrap(async (req, res, next) => {
 });
 
 app.get("/health", wrap(async (_req, res) => { await pool.query("SELECT 1"); res.json({ status: "ok", service: "vision-ai-api", database: "connected", inference_enabled: inferenceEnabled }); }));
+app.get("/dashboard/platform", requireUser, (_req, res) => res.json({ inference_enabled: inferenceEnabled, model_id: "rfdetr-seg-nano" }));
 app.get("/dashboard/keys", requireUser, wrap(async (req, res) => {
   const { rows } = await pool.query("SELECT id,name,key_prefix,created_at,last_used_at,revoked_at FROM vision_api_keys WHERE owner_user_id=$1 ORDER BY created_at DESC", [req.userId]);
   res.json({ keys: rows });
