@@ -1,5 +1,3 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
-
 const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 const MAX_IMAGE_CHARS = 1_800_000;
@@ -9,7 +7,10 @@ export const config = {
   maxDuration: 60,
 };
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+type ApiRequest = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
+type ApiResponse = { setHeader(name: string, value: string): void; status(code: number): { json(payload: unknown): unknown } };
+
+export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method !== 'POST') {
