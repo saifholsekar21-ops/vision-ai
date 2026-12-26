@@ -25,6 +25,9 @@ Apply `db/schema.sql` to the Neon application branch first. Never put server sec
 - `POST /dashboard/keys`: create a key; plaintext is returned once.
 - `POST /dashboard/keys/:id/revoke`: revoke an owned key.
 - `GET /dashboard/usage`: persisted request totals and recent activity.
+- `GET /dashboard/platform`: hosted inference enabled/disabled state.
+
+Expired rate-limit buckets are cleaned every 30 minutes; request logs older than 90 days are pruned.
 - `GET /v1/models`: API-key authenticated model catalogue.
 - `POST /v1/inference`: API-key authenticated still-image segmentation.
 
