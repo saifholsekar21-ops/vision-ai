@@ -290,13 +290,13 @@ export default function CameraVision() {
         throw new Error('Camera access requires HTTPS and a browser that supports getUserMedia.');
       }
 
-      // Start with a lighter stream. The model internally resizes frames to 312px;
-      // a 720p camera feed only increases preview and mask-rendering costs.
+      // Cap capture resolution to limit camera decode and mask-compositing work.
+      // The segmentation model itself consumes a 312px input.
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          width: { ideal: 640, max: 960 },
-          height: { ideal: 480, max: 540 },
+          width: { ideal: 640, max: 640 },
+          height: { ideal: 480, max: 480 },
           frameRate: { ideal: 24, max: 30 },
         },
       });
@@ -342,7 +342,17 @@ export default function CameraVision() {
       if (startToken !== startTokenRef.current) return;
 
       let model: Yolo;
-      const supportsWebGPU = 'gpu' in navigator;
+      const gpu = (navigator as Navigator & {
+        gpu?: { requestAdapter: () => Promise<unknown> };
+      }).gpu;
+      let supportsWebGPU = false;
+      if (gpu) {
+        try {
+          supportsWebGPU = Boolean(await gpu.requestAdapter());
+        } catch {
+          supportsWebGPU = false;
+        }
+      }
       try {
         model = await Yolo.create({
           model: modelBytes,
