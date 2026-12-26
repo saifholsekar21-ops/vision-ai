@@ -4,6 +4,7 @@ import cors from "cors";
 import helmet from "helmet";
 import pg from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { runInference } from "./inference.js";
 const { Pool } = pg;
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -11,9 +12,11 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejec
 const origins = (process.env.APP_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
 const jwks = process.env.AUTH_JWKS_URL ? createRemoteJWKSet(new URL(process.env.AUTH_JWKS_URL)) : null;
 const rateLimit = Math.max(1, Number(process.env.API_KEY_RATE_LIMIT_PER_MINUTE || 60));
+const inferenceEnabled = process.env.INFERENCE_ENABLED === "true";
+let inferenceInFlight = false;
 app.disable("x-powered-by"); app.use(helmet());
-app.use(cors({ origin(origin, cb) { if (!origin || !origins.length || origins.includes(origin)) return cb(null, true); cb(new Error("Origin not allowed")); } }));
-app.use(express.json({ limit: "1mb" }));
+app.use(cors({ origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(null, false); } }));
+app.use(express.json({ limit: "12mb" }));
 const hash = value => crypto.createHash("sha256").update(value, "utf8").digest("hex");
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const tokenFrom = req => { const h = req.get("authorization") || ""; return h.startsWith("Bearer ") ? h.slice(7) : ""; };
@@ -52,7 +55,7 @@ const requireApiKey = wrap(async (req, res, next) => {
   next();
 });
 
-app.get("/health", wrap(async (_req, res) => { await pool.query("SELECT 1"); res.json({ status: "ok", service: "vision-ai-api", database: "connected" }); }));
+app.get("/health", wrap(async (_req, res) => { await pool.query("SELECT 1"); res.json({ status: "ok", service: "vision-ai-api", database: "connected", inference_enabled: inferenceEnabled }); }));
 app.get("/dashboard/keys", requireUser, wrap(async (req, res) => {
   const { rows } = await pool.query("SELECT id,name,key_prefix,created_at,last_used_at,revoked_at FROM vision_api_keys WHERE owner_user_id=$1 ORDER BY created_at DESC", [req.userId]);
   res.json({ keys: rows });
@@ -79,8 +82,43 @@ app.get("/dashboard/usage", requireUser, wrap(async (req, res) => {
   ]);
   res.json({ summary: summary.rows[0], daily: daily.rows, recent: recent.rows });
 }));
-app.get("/v1/models", requireApiKey, (_req,res) => res.json({ data: [{ id:"rfdetr-seg-nano", object:"model", status:"not_configured_for_hosted_inference" }] }));
-app.post("/v1/inference", requireApiKey, (_req,res) => res.status(501).json({ error:"INFERENCE_BACKEND_NOT_CONFIGURED", message:"API authentication is active, but the hosted RF-DETR inference runner is not connected." }));
+app.get("/v1/models", requireApiKey, (_req,res) => res.json({ data: [{ id:"rfdetr-seg-nano", object:"model", status: inferenceEnabled ? "available" : "disabled" }] }));
+app.post("/v1/inference", requireApiKey,
+  express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "8mb" }),
+  wrap(async (req,res) => {
+    if (!inferenceEnabled) return res.status(503).json({ error:"INFERENCE_NOT_ENABLED", message:"Hosted inference is not enabled on this service yet." });
+    if (inferenceInFlight) return res.status(429).json({ error:"INFERENCE_BUSY", message:"The inference worker is busy. Retry shortly." });
+    let image;
+    if (Buffer.isBuffer(req.body)) {
+      image = req.body;
+    } else if (req.body && typeof req.body.image_base64 === "string") {
+      let encoded = req.body.image_base64.trim();
+      encoded = encoded.replace(/^data:image\/(?:jpeg|png|webp);base64,/i, "");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1 || encoded.length > 11184812) {
+        return res.status(400).json({ error:"INVALID_IMAGE", message:"image_base64 must contain a valid JPEG, PNG or WebP image." });
+      }
+      image = Buffer.from(encoded, "base64");
+    } else {
+      return res.status(400).json({ error:"IMAGE_REQUIRED", message:"Send an image/jpeg, image/png or image/webp request body, or JSON with image_base64." });
+    }
+    if (!image || image.length < 16 || image.length > 8 * 1024 * 1024) {
+      return res.status(413).json({ error:"IMAGE_SIZE_INVALID", message:"Image must be between 16 bytes and 8 MB." });
+    }
+    const threshold = req.body && !Buffer.isBuffer(req.body) ? req.body.threshold : undefined;
+    const maxDetections = req.body && !Buffer.isBuffer(req.body) ? req.body.max_detections : undefined;
+    inferenceInFlight = true;
+    try {
+      const result = await runInference(image, { threshold, maxDetections });
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Inference failed.";
+      const clientError = /Image|threshold|max_detections|dimensions/i.test(message);
+      res.status(clientError ? 400 : 503).json({ error: clientError ? "INVALID_INFERENCE_INPUT" : "INFERENCE_UNAVAILABLE", message });
+    } finally {
+      inferenceInFlight = false;
+    }
+  })
+);
 app.use((req,res) => res.status(404).json({ error:"NOT_FOUND" }));
 app.use((err,req,res,_next) => { const status = Number(err?.status) || 500; if (status >= 500) console.error("API error:",err?.message || "unknown"); res.status(status).json({ error:status >= 500 ? "INTERNAL_ERROR" : "REQUEST_ERROR" }); });
 app.listen(port, () => console.log("VISION AI API listening on " + port));
