@@ -10,6 +10,7 @@ A browser-first computer-vision workspace built with React, TypeScript, Vite, Su
 - Live instance segmentation with RF-DETR Seg Nano
 - Per-object pixel masks and shape-following contours (no bounding-box overlay)
 - WebGPU inference with WASM fallback
+- Adaptive frame scheduling with a live inference-latency readout; the model is not run in parallel on the same camera stream
 - Detection labels, confidence scores, and workspace-scoped event metadata
 - Optional detection sound toggle with a short beep when a new object category appears
 - Optional NVIDIA Nemotron 3.5 Super VL image analysis on a user-requested still frame
@@ -59,4 +60,4 @@ The app continues to run local segmentation and sound alerts without an NVIDIA k
 
 ## Open-source components
 
-See [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) for upstream repositories, licenses and model notes.
+See [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) for upstream repositories, licenses and model notes. ByteTrack is evaluated as a future tracking layer for stable object IDs; it does not make the segmentation model itself run faster.
