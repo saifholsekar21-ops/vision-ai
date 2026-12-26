@@ -187,6 +187,7 @@ export default function CameraVision() {
   const [inferenceMs, setInferenceMs] = useState(0);
   const [inferenceFps, setInferenceFps] = useState(0);
   const [memoryUsageMB, setMemoryUsageMB] = useState<number | null>(null);
+  const [memoryMetricLabel, setMemoryMetricLabel] = useState('MEMORY');
   const averageInferenceMs = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [modelReady, setModelReady] = useState(false);
@@ -239,8 +240,10 @@ export default function CameraVision() {
     setStarting(false);
     setModelReady(false);
     setModelProgress(0);
+    setInferenceMs(0);
     setInferenceFps(0);
     setMemoryUsageMB(null);
+    setMemoryMetricLabel('MEMORY');
     processingRef.current = false;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
@@ -333,6 +336,7 @@ export default function CameraVision() {
       setInferenceMs(0);
       setInferenceFps(0);
       setMemoryUsageMB(null);
+      setMemoryMetricLabel('MEMORY');
 
       setEngine('Initializing segmentation engine…');
       const [{ initializeOnnxRuntimeWeb, Yolo }, modelBytes] = await Promise.all([runtimePromise, modelBytesPromise]);
@@ -457,26 +461,40 @@ export default function CameraVision() {
               const completedAt = performance.now();
               if (lastCompletedAt.current > 0) {
                 const elapsed = completedAt - lastCompletedAt.current;
-                if (elapsed > 0) {
+                if (elapsed > 0 && elapsed < 2000) {
                   const instantFps = 1000 / elapsed;
                   fpsAverage.current = fpsAverage.current === 0
                     ? instantFps
                     : fpsAverage.current * 0.75 + instantFps * 0.25;
+                } else {
+                  // Ignore long background-tab gaps so they do not distort live FPS.
+                  fpsAverage.current = 0;
                 }
               }
               lastCompletedAt.current = completedAt;
 
-              // JS heap is exposed by Chromium-based browsers only; it is not GPU memory.
-              if (completedAt - lastMemoryCheckAt.current >= 2000) {
-                const heap = (performance as Performance & {
+              // Prefer the browser's per-context memory estimate when available.
+              // Fall back to Chromium's JS heap metric; neither reports GPU VRAM.
+              if (completedAt - lastMemoryCheckAt.current >= 10000) {
+                const perf = performance as Performance & {
+                  measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }>;
                   memory?: { usedJSHeapSize?: number };
-                }).memory;
-                setMemoryUsageMB(
-                  typeof heap?.usedJSHeapSize === 'number'
-                    ? Math.round(heap.usedJSHeapSize / (1024 * 1024))
-                    : null,
-                );
+                };
                 lastMemoryCheckAt.current = completedAt;
+                if (typeof perf.measureUserAgentSpecificMemory === 'function') {
+                  void perf.measureUserAgentSpecificMemory().then(({ bytes }) => {
+                    setMemoryUsageMB(Math.round(bytes / (1024 * 1024)));
+                    setMemoryMetricLabel('TAB MEMORY');
+                  }).catch(() => {
+                    const used = perf.memory?.usedJSHeapSize;
+                    setMemoryUsageMB(typeof used === 'number' ? Math.round(used / (1024 * 1024)) : null);
+                    setMemoryMetricLabel('JS HEAP');
+                  });
+                } else {
+                  const used = perf.memory?.usedJSHeapSize;
+                  setMemoryUsageMB(typeof used === 'number' ? Math.round(used / (1024 * 1024)) : null);
+                  setMemoryMetricLabel('JS HEAP');
+                }
               }
 
               // Avoid re-rendering the whole camera workspace on every inference frame.
@@ -558,9 +576,9 @@ export default function CameraVision() {
           <div className="performance-metrics">
             <div><small>INFERENCE FPS</small><strong>{inferenceFps > 0 ? inferenceFps.toFixed(1) : '—'}</strong></div>
             <div><small>LATENCY</small><strong>{inferenceMs > 0 ? `${inferenceMs} ms` : '—'}</strong></div>
-            <div><small>JS HEAP</small><strong>{memoryUsageMB !== null ? `${memoryUsageMB} MB` : 'N/A'}</strong></div>
+            <div><small>{memoryMetricLabel}</small><strong>{memoryUsageMB !== null ? `${memoryUsageMB} MB` : 'N/A'}</strong></div>
           </div>
-          <p className="metrics-footnote">FPS is measured from completed inference cycles. Heap is browser-reported JavaScript memory, not GPU memory.</p>
+          <p className="metrics-footnote">FPS counts completed inference cycles. Memory is a browser tab estimate where supported, otherwise JS heap; GPU VRAM is not exposed.</p>
           <p className="saved-events">{savedEvents} new object classes detected this session</p>
         </div>
         <div className="panel">
