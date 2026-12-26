@@ -7,7 +7,7 @@ export const config = {
   maxDuration: 60,
 };
 
-type ApiRequest = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
+type ApiRequest = { method?: string; headers: { authorization?: string }; body?: any };
 type ApiResponse = { setHeader(name: string, value: string): void; status(code: number): { json(payload: unknown): unknown } };
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
