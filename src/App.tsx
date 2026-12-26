@@ -35,17 +35,19 @@ function AuthScreen({ onContinueLocal }: { onContinueLocal: () => void }) {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!authClient) return;
+    const client = authClient;
+    if (!client) return;
     if (mode === 'signup') {
-      void run(() => authClient.signUp.email({ name: name.trim(), email: email.trim(), password }));
+      void run(() => client.signUp.email({ name: name.trim(), email: email.trim(), password }));
     } else {
-      void run(() => authClient.signIn.email({ email: email.trim(), password }));
+      void run(() => client.signIn.email({ email: email.trim(), password }));
     }
   };
 
   const github = () => {
-    if (!authClient) return;
-    void run(() => authClient.signIn.social({ provider: 'github', callbackURL: window.location.origin }));
+    const client = authClient;
+    if (!client) return;
+    void run(() => client.signIn.social({ provider: 'github', callbackURL: window.location.origin }));
   };
 
   return (
