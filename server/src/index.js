@@ -122,4 +122,19 @@ app.post("/v1/inference", requireApiKey,
 );
 app.use((req,res) => res.status(404).json({ error:"NOT_FOUND" }));
 app.use((err,req,res,_next) => { const status = Number(err?.status) || 500; if (status >= 500) console.error("API error:",err?.message || "unknown"); res.status(status).json({ error:status >= 500 ? "INTERNAL_ERROR" : "REQUEST_ERROR" }); });
+async function runRetentionCleanup() {
+  try {
+    const [buckets, requests] = await Promise.all([
+      pool.query("DELETE FROM vision_api_rate_buckets WHERE window_start < now() - interval '2 hours'"),
+      pool.query("DELETE FROM vision_api_requests WHERE created_at < now() - interval '90 days'")
+    ]);
+    console.log("Retention cleanup complete:", { expired_rate_buckets: buckets.rowCount, expired_request_logs: requests.rowCount });
+  } catch (error) {
+    console.error("Retention cleanup failed:", error instanceof Error ? error.message : "unknown error");
+  }
+}
+void runRetentionCleanup();
+const retentionTimer = setInterval(() => { void runRetentionCleanup(); }, 30 * 60 * 1000);
+retentionTimer.unref();
+
 app.listen(port, () => console.log("VISION AI API listening on " + port));
