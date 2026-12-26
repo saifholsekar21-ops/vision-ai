@@ -14,6 +14,15 @@ export default function App() {
   const [busy, setBusy] = useState(true);
   const [section, setSection] = useState<Section>('overview');
   const [counts, setCounts] = useState({ sources: 0, sessions: 0, events: 0 });
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
+
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
+      if (event === 'USER_UPDATED') setPasswordRecovery(false);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -48,6 +57,9 @@ export default function App() {
     return () => { active = false; };
   }, [user]);
 
+  if (passwordRecovery) {
+    return <AuthScreen recoveryMode onRecoveryComplete={() => setPasswordRecovery(false)} />;
+  }
   if (loading || (user && busy)) return <div className="loading">VISION AI · Loading secure workspace…</div>;
   if (!user) return <AuthScreen />;
   if (!workspace) return <WorkspaceSetup userId={user.id} />;
@@ -85,7 +97,7 @@ export default function App() {
               <p>Supabase Auth and workspace-scoped database access are connected. Live segmentation runs locally in your browser; camera frames are not uploaded.</p>
               <ul>
                 <li>Supabase Auth · Connected</li><li>Workspace membership · Connected</li><li>Tenant RLS · Enabled and previously verified</li>
-                <li>Browser object detection · MediaPipe integration added</li><li>Detection sessions and events · Saved to Supabase</li>
+                <li>Browser instance segmentation · RF-DETR Seg Nano</li><li>Detection sessions and events · Saved to Supabase</li>
               </ul>
               <button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>
             </section>
