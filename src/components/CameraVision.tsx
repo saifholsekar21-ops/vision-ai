@@ -21,6 +21,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const [error, setError] = useState('');
   const [detections, setDetections] = useState<DetectionItem[]>([]);
   const [engine, setEngine] = useState('Not initialized');
+  const [savedEvents, setSavedEvents] = useState(0);
 
   function stopCamera() {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -66,6 +67,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     setError('');
     setStarting(true);
     savedEventCount.current = 0;
+    setSavedEvents(0);
     lastSavedByLabel.current.clear();
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -195,7 +197,10 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
                   attributes: { inference_provider: 'browser', model: 'efficientdet_lite0' },
                 }).then(({ error: eventError }) => {
                   if (eventError) setError(`Detection was not saved: ${eventError.message}`);
-                  else savedEventCount.current += 1;
+                  else {
+                    savedEventCount.current += 1;
+                    setSavedEvents(savedEventCount.current);
+                  }
                 });
               }
             }
@@ -238,7 +243,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
           <p>Objects in the latest processed frame</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>
-          <p className="saved-events">{savedEventCount.current} event records saved in this session</p>
+          <p className="saved-events">{savedEvents} event records saved in this session</p>
         </div>
         <div className="panel">
           <small>VISIBLE OBJECTS</small>
