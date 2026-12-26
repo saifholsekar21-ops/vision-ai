@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Yolo } from 'yolo-onnx-web';
-import { supabase } from '../lib/supabase';
 
 const MODEL_URL = 'https://huggingface.co/imagingforgood/rfdetr-seg-nano-coco-onnx/resolve/main/model.onnx';
 const WASM_PATH = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
@@ -160,13 +159,12 @@ const COCO_LABELS = [
 
 type DetectionItem = { label: string; score: number };
 
-export default function CameraVision({ workspaceId, userId }: { workspaceId: string; userId: string }) {
+export default function CameraVision() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const modelRef = useRef<Yolo | null>(null);
   const frameRef = useRef<number | null>(null);
-  const sessionIdRef = useRef<string | null>(null);
   const lastSavedByLabel = useRef(new Map<string, number>());
   const savedEventCount = useRef(0);
   const lastInferenceAt = useRef(0);
@@ -252,15 +250,6 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     const context = canvas?.getContext('2d');
     if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
 
-    const sessionId = sessionIdRef.current;
-    sessionIdRef.current = null;
-    if (sessionId) {
-      void supabase.from('detection_sessions').update({
-        status: 'completed',
-        ended_at: new Date().toISOString(),
-        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', model: 'rfdetr_seg_nano' },
-      }).eq('id', sessionId);
-    }
     setRunning(false);
     setDetections([]);
     previousLabelsRef.current.clear();
@@ -275,14 +264,6 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     if (model) void model.dispose();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     if (audioContextRef.current) void audioContextRef.current.close();
-    const sessionId = sessionIdRef.current;
-    if (sessionId) {
-      void supabase.from('detection_sessions').update({
-        status: 'completed',
-        ended_at: new Date().toISOString(),
-        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', model: 'rfdetr_seg_nano', ended_by: 'navigation' },
-      }).eq('id', sessionId);
-    }
   }, []);
 
   async function startCamera() {
@@ -333,61 +314,11 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       setRunning(true);
       setEngine('Camera ready · loading segmentation model…');
 
-      // Begin the runtime-code and model downloads while Supabase registers
-      // the camera session, so network waits overlap instead of stacking.
+      // Load the inference runtime and model directly in this browser.
       const runtimePromise = import('yolo-onnx-web');
       const modelBytesPromise = loadModelBytes(controller.signal, (percent) => {
         if (startToken === startTokenRef.current) setModelProgress(percent);
       });
-
-      const { data: existingSource, error: sourceLookupError } = await supabase
-        .from('vision_sources')
-        .select('id')
-        .eq('workspace_id', workspaceId)
-        .eq('name', 'Browser Camera')
-        .limit(1)
-        .maybeSingle();
-      if (startToken !== startTokenRef.current) return;
-      if (sourceLookupError) throw new Error(`Could not load camera source: ${sourceLookupError.message}`);
-
-      let sourceId = existingSource?.id;
-      if (!sourceId) {
-        const { data: source, error: sourceError } = await supabase.from('vision_sources')
-          .insert({
-            workspace_id: workspaceId,
-            name: 'Browser Camera',
-            source_type: 'browser_camera',
-            created_by: userId,
-            metadata: { origin: 'web', label: stream.getVideoTracks()[0]?.label ?? 'Browser camera' },
-          })
-          .select('id')
-          .single();
-        if (startToken !== startTokenRef.current) return;
-        if (sourceError) throw new Error(`Could not register camera source: ${sourceError.message}`);
-        sourceId = source.id;
-      }
-
-      const { data: session, error: sessionError } = await supabase.from('detection_sessions')
-        .insert({
-          workspace_id: workspaceId,
-          source_id: sourceId,
-          started_by: userId,
-          status: 'running',
-          inference_provider: 'browser',
-        })
-        .select('id')
-        .single();
-      if (sessionError) throw new Error(`Could not start detection session: ${sessionError.message}`);
-      sessionIdRef.current = session.id;
-      if (startToken !== startTokenRef.current) {
-        void supabase.from('detection_sessions').update({
-          status: 'completed',
-          ended_at: new Date().toISOString(),
-          summary: { events_saved: 0, inference_provider: 'browser', model: 'rfdetr_seg_nano', ended_by: 'cancelled_start' },
-        }).eq('id', session.id);
-        sessionIdRef.current = null;
-        return;
-      }
 
       lastInferenceAt.current = 0;
       lastUiUpdateAt.current = 0;
@@ -508,46 +439,11 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
               }
               previousLabelsRef.current = currentLabels;
 
-              const activeSessionId = sessionIdRef.current;
-              for (const item of results) {
-                const label = item.label.name;
-                const lastSaved = lastSavedByLabel.current.get(label) ?? 0;
-                if (!activeSessionId || completedAt - lastSaved < 10000) continue;
-                lastSavedByLabel.current.set(label, completedAt);
-                const polygonGroups = activeModel.extractSegmentationPolygons(item, {
-                  imageWidth: currentVideo.videoWidth,
-                  imageHeight: currentVideo.videoHeight,
-                  maxPoints: 48,
-                });
-                const polygon = polygonGroups[0]?.slice(0, 48) ?? [];
-                const box = item.boundingBox;
-                void supabase.from('detection_events').insert({
-                  workspace_id: workspaceId,
-                  session_id: activeSessionId,
-                  source_id: sourceId,
-                  created_by: userId,
-                  event_type: 'object_detected',
-                  object_class: label,
-                  label,
-                  confidence: item.confidence,
-                  bounding_box: {
-                    x: box.left,
-                    y: box.top,
-                    width: box.right - box.left,
-                    height: box.bottom - box.top,
-                  },
-                  attributes: {
-                    inference_provider: 'browser',
-                    model: 'rfdetr_seg_nano',
-                    segmentation_polygon: polygon,
-                  },
-                }).then(({ error: eventError }) => {
-                  if (eventError) setError(`Detection was not saved: ${eventError.message}`);
-                  else {
-                    savedEventCount.current += 1;
-                    setSavedEvents(savedEventCount.current);
-                  }
-                });
+              // Keep lightweight session statistics in memory only; nothing is sent to a server.
+              const newlyDetectedCount = [...currentLabels].filter((label) => !previousLabelsRef.current.has(label)).length;
+              if (newlyDetectedCount > 0) {
+                savedEventCount.current += newlyDetectedCount;
+                setSavedEvents(savedEventCount.current);
               }
             }
           } catch (cause) {
@@ -601,7 +497,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>{running && !modelReady && <p className="saved-events">Model download {modelProgress}% · first load can take a while; later loads use the browser cache.</p>}
           <p className="saved-events">{inferenceMs ? `Inference latency · ${inferenceMs} ms` : 'Inference latency · waiting for first frame'}</p>
-          <p className="saved-events">{savedEvents} event records saved in this session</p>
+          <p className="saved-events">{savedEvents} new object classes detected this session</p>
         </div>
         <div className="panel">
           <small>SEGMENTED OBJECTS</small>
@@ -609,7 +505,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
             <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
           )}
         </div>
-        <p className="privacy-note">Live segmentation stays in this browser; only detection metadata and simplified contours are saved. Camera frames are never uploaded.</p>
+        <p className="privacy-note">Live segmentation and detection statistics stay in this browser. No camera frames or detection data are uploaded.</p>
       </aside>
     </section>
   );
