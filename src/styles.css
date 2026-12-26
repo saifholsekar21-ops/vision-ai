@@ -128,3 +128,12 @@ input::placeholder{color:#657181}
 .sound-toggle:hover{border-color:#82945f;color:#e5edda}
 .sound-toggle.enabled{border-color:#526c38;background:#1c2916;color:var(--green)}
 @media(max-width:600px){.toolbar-controls{width:100%;justify-content:space-between}}
+
+
+/* Live performance telemetry */
+.performance-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.performance-metrics>div{min-width:0;padding:10px 9px;border:1px solid var(--line);border-radius:8px;background:#0d131a}
+.performance-metrics small{display:block;margin-bottom:7px;font-size:9px;letter-spacing:.8px}
+.performance-metrics strong{display:block;overflow:hidden;color:#eef3f7;font:600 15px var(--mono);text-overflow:ellipsis;white-space:nowrap}
+.metrics-footnote{margin:9px 0 0!important;color:#778493!important;font-size:10px!important;line-height:1.5!important}
+@media(max-width:600px){.performance-metrics{gap:6px}.performance-metrics>div{padding:9px 7px}.performance-metrics strong{font-size:13px}}
