@@ -9,7 +9,10 @@ export default function App() {
   return (
     <div className="shell">
       <aside>
-        <div className="brand">◉ VISION <i>AI</i></div>
+        <div className="brand">
+          <img src="/logo.svg" alt="" aria-hidden="true" />
+          <span>VISION <i>AI</i></span>
+        </div>
         <div className="workspace">● This device</div>
         <small>LOCAL WORKSPACE</small>
         <nav>
