@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState } from 'react';
+import { ObjectDetector } from '@mediapipe/tasks-vision';
+
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+type DetectionItem = { label: string; score: number };
+
+export default function CameraVision() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const detectorRef = useRef<ObjectDetector | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const lastVideoTime = useRef(-1);
+  const lastInferenceAt = useRef(0);
+  const [running, setRunning] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+  const [detections, setDetections] = useState<DetectionItem[]>([]);
+  const [engine, setEngine] = useState('Not initialized');
+
+  function stopCamera() {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    detectorRef.current?.close();
+    detectorRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+    setRunning(false);
+    setDetections([]);
+    setEngine('Stopped');
+  }
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    detectorRef.current?.close();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  async function startCamera() {
+    setError('');
+    setStarting(true);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera access requires HTTPS and a browser that supports getUserMedia.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) throw new Error('Camera preview is unavailable.');
+      video.srcObject = stream;
+      await video.play();
+
+      let detector: ObjectDetector;
+      try {
+        detector = await ObjectDetector.createFromOptions({
+          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          scoreThreshold: 0.45,
+          maxResults: 12,
+        });
+        setEngine('MediaPipe · GPU');
+      } catch {
+        detector = await ObjectDetector.createFromOptions({
+          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          scoreThreshold: 0.45,
+          maxResults: 12,
+        });
+        setEngine('MediaPipe · CPU');
+      }
+      detectorRef.current = detector;
+      setRunning(true);
+
+      const drawLoop = () => {
+        const currentVideo = videoRef.current;
+        const canvas = canvasRef.current;
+        const activeDetector = detectorRef.current;
+        if (!currentVideo || !canvas || !activeDetector) return;
+        const context = canvas.getContext('2d');
+        if (context && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            currentVideo.videoWidth > 0 && currentVideo.currentTime !== lastVideoTime.current) {
+          const now = performance.now();
+          if (now - lastInferenceAt.current >= 90) {
+            lastVideoTime.current = currentVideo.currentTime;
+            lastInferenceAt.current = now;
+            const result = activeDetector.detectForVideo(currentVideo, now);
+            if (canvas.width !== currentVideo.videoWidth || canvas.height !== currentVideo.videoHeight) {
+              canvas.width = currentVideo.videoWidth;
+              canvas.height = currentVideo.videoHeight;
+            }
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            context.lineWidth = Math.max(2, canvas.width / 640);
+            context.font = `600 ${Math.max(13, canvas.width / 55)}px sans-serif`;
+            const next: DetectionItem[] = [];
+            for (const detection of result.detections) {
+              const box = detection.boundingBox;
+              const category = detection.categories[0];
+              if (!box || !category) continue;
+              const label = category.categoryName || 'Object';
+              const score = category.score ?? 0;
+              next.push({ label, score });
+              context.strokeStyle = '#b8f36b';
+              context.fillStyle = '#b8f36b';
+              context.strokeRect(box.originX, box.originY, box.width, box.height);
+              const text = `${label} ${Math.round(score * 100)}%`;
+              const textWidth = context.measureText(text).width;
+              const textY = Math.max(22, box.originY - 8);
+              context.fillRect(box.originX, textY - 21, textWidth + 14, 25);
+              context.fillStyle = '#10160c';
+              context.fillText(text, box.originX + 7, textY - 4);
+            }
+            setDetections(next);
+          }
+        }
+        frameRef.current = requestAnimationFrame(drawLoop);
+      };
+      frameRef.current = requestAnimationFrame(drawLoop);
+    } catch (cause) {
+      stopCamera();
+      setError(cause instanceof Error ? cause.message : 'Unable to start camera vision.');
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  return (
+    <section className="vision-layout">
+      <div className="vision-main panel">
+        <div className="vision-toolbar">
+          <div><small>CAMERA INPUT</small><h2>Live object detection</h2></div>
+          <span className={running ? 'live-indicator active' : 'live-indicator'}>{running ? 'LIVE' : 'IDLE'}</span>
+        </div>
+        <div className="camera-stage">
+          <video ref={videoRef} muted playsInline />
+          <canvas ref={canvasRef} />
+          {!running && <div className="camera-placeholder"><span>◉</span><strong>Camera is off</strong><p>Start the camera to run on-device object detection.</p></div>}
+        </div>
+        {error && <div className="error camera-error">{error}</div>}
+        <div className="camera-actions">
+          {!running ? <button className="primary" onClick={() => void startCamera()} disabled={starting}>{starting ? 'Loading vision model…' : 'Start camera'}</button> : <button className="stop-button" onClick={stopCamera}>Stop camera</button>}
+          <span>Camera permission is requested only after you press Start.</span>
+        </div>
+      </div>
+      <aside className="vision-side">
+        <div className="panel">
+          <small>DETECTION SUMMARY</small>
+          <div className="detection-total">{detections.length}</div>
+          <p>Objects in the latest processed frame</p>
+          <div className="engine-label">INFERENCE ENGINE</div>
+          <strong className="engine-value">{engine}</strong>
+        </div>
+        <div className="panel">
+          <small>VISIBLE OBJECTS</small>
+          {detections.length === 0 ? <p className="empty-detections">No objects detected in the current frame.</p> : (
+            <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
+          )}
+        </div>
+        <p className="privacy-note">On-device processing: camera frames stay in this browser. The MediaPipe model and WebAssembly runtime are downloaded from their public hosting endpoints.</p>
+      </aside>
+    </section>
+  );
+}
