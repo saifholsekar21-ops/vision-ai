@@ -122,19 +122,9 @@ input::placeholder{color:#657181}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 
-/* Detection sound and NVIDIA vision assist */
+/* Detection sound controls */
 .toolbar-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
 .sound-toggle{min-height:34px;padding:0 11px;border:1px solid #34404d;border-radius:8px;background:#111821;color:#aab5c1;font-size:10px;font-weight:600;white-space:nowrap}
 .sound-toggle:hover{border-color:#82945f;color:#e5edda}
 .sound-toggle.enabled{border-color:#526c38;background:#1c2916;color:var(--green)}
-.nvidia-controls{display:grid;gap:10px;margin-top:18px;padding:16px;border:1px solid #293541;border-radius:10px;background:#0d131a}
-.nvidia-controls>label{font:10px var(--mono);letter-spacing:1px;color:#aab5c1}
-.nvidia-action-row{display:flex;gap:9px;align-items:center}
-.nvidia-action-row input{min-width:0;flex:1;height:42px;font-size:12px}
-.secondary-button{min-height:42px;padding:0 15px;border:1px solid #536c3a;border-radius:8px;background:#1b2816;color:#d7f7b0;font-size:11px;font-weight:700;white-space:nowrap}
-.secondary-button:hover:not(:disabled){background:#26391d}
-.nvidia-caption{margin:0;font-size:10px!important;color:#83909e!important}
-.nvidia-result{padding:13px;border:1px solid #36452d;border-radius:8px;background:#121b10}
-.nvidia-result>small{display:block;margin-bottom:8px;color:var(--green)}
-.nvidia-result pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#dce8d1;font:11px/1.6 var(--mono)}
-@media(max-width:600px){.toolbar-controls{width:100%;justify-content:space-between}.nvidia-action-row{align-items:stretch;flex-direction:column}.secondary-button{width:100%}}
+@media(max-width:600px){.toolbar-controls{width:100%;justify-content:space-between}}
