@@ -126,16 +126,16 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         detector = await ObjectDetector.createFromOptions({
           baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
           runningMode: 'VIDEO',
-          scoreThreshold: 0.45,
-          maxResults: 12,
+          scoreThreshold: 0.25,
+          maxResults: 30,
         });
         setEngine('MediaPipe · GPU');
       } catch {
         detector = await ObjectDetector.createFromOptions({
           baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
           runningMode: 'VIDEO',
-          scoreThreshold: 0.45,
-          maxResults: 12,
+          scoreThreshold: 0.25,
+          maxResults: 30,
         });
         setEngine('MediaPipe · CPU');
       }
@@ -222,7 +222,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     <section className="vision-layout">
       <div className="vision-main panel">
         <div className="vision-toolbar">
-          <div><small>CAMERA INPUT</small><h2>Live object detection</h2></div>
+          <div><small>CAMERA INPUT</small><h2>Live object detection · broad categories</h2></div>
           <span className={running ? 'live-indicator active' : 'live-indicator'}>{running ? 'LIVE' : 'IDLE'}</span>
         </div>
         <div className="camera-stage">
@@ -240,7 +240,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         <div className="panel">
           <small>DETECTION SUMMARY</small>
           <div className="detection-total">{detections.length}</div>
-          <p>Objects in the latest processed frame</p>
+          <p>Objects detected in the latest frame · category labels only</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>
           <p className="saved-events">{savedEvents} event records saved in this session</p>
