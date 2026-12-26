@@ -15,7 +15,7 @@ VISION AI is an open-source computer-vision application with two distinct execut
 - Server-side RF-DETR ONNX runner: implemented behind the `INFERENCE_ENABLED` deployment flag.
 - Production inference parity, load, and memory testing: still required before a public hosted-inference launch.
 
-The hosted model is 122,833,543 bytes. The service downloads it on first inference, verifies its SHA-256 digest, and caches it in the instance's temporary directory. Temporary files can be lost when a host restarts. A production deployment needs suitable memory/CPU or GPU capacity and a persistent model cache. Do not enable hosted inference on an undersized instance.
+API request logs are retained for 90 days and expired rate-limit buckets are periodically cleaned up. The hosted model is 122,833,543 bytes. The service downloads it on first inference, verifies its SHA-256 digest, and caches it in the instance's temporary directory. Temporary files can be lost when a host restarts. A production deployment needs suitable memory/CPU or GPU capacity and a persistent model cache. Do not enable hosted inference on an undersized instance.
 
 ## Architecture
 
@@ -81,6 +81,7 @@ The endpoint processes still images, not live camera streams. It does not store 
 | POST | `/dashboard/keys` | Create an API key; plaintext returned once |
 | POST | `/dashboard/keys/:id/revoke` | Revoke an owned key |
 | GET | `/dashboard/usage` | Request counts and recent activity |
+| GET | `/dashboard/platform` | Hosted inference configuration status |
 | GET | `/v1/models` | API-key authenticated model catalogue |
 | POST | `/v1/inference` | API-key authenticated image segmentation |
 
