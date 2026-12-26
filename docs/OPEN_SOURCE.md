@@ -24,3 +24,14 @@ VISION AI integrates maintained upstream projects as dependencies instead of bul
 - Pin compatible versions and keep third-party notices.
 - Do not add dependencies without a feature that uses them.
 - Do not upload raw camera frames unless a feature requires it and the user explicitly enables it.
+
+
+## Instance segmentation (in progress)
+
+- **RF-DETR Seg Nano** — Apache-2.0 model weights from Roboflow, exported to ONNX for browser inference.
+  - Upstream architecture and training/export: https://github.com/roboflow/rf-detr
+  - Browser inference and mask/polygon rendering: https://github.com/freefer/yolo-onnx-web (MIT, npm package `yolo-onnx-web`)
+  - ONNX model source: https://huggingface.co/imagingforgood/rfdetr-seg-nano-coco-onnx
+  - The camera view uses per-instance masks and contours rather than rectangular bounding boxes.
+  - The model is trained on COCO categories; it does not recognize every possible object. A later open-vocabulary segmenter is needed for arbitrary user-described objects.
+  - The browser downloads a roughly 123 MB model on first use. WebGPU is preferred; WASM is a compatibility fallback and may be slower.
