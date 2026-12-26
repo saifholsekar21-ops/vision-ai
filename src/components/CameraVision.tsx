@@ -158,12 +158,12 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       void audio.resume().then(() => playDetectionTone()).catch(() => {
         soundEnabledRef.current = false;
         setSoundEnabled(false);
-        setNvidiaError('The browser could not enable detection audio. Check your sound permissions.');
+        setError('The browser could not enable detection audio. Check your sound permissions.');
       });
     } catch {
       soundEnabledRef.current = false;
       setSoundEnabled(false);
-      setNvidiaError('This browser does not support detection audio.');
+      setError('This browser does not support detection audio.');
     }
   }
 
@@ -243,6 +243,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     modelRef.current = null;
     if (model) void model.dispose();
     streamRef.current?.getTracks().forEach((track) => track.stop());
+    if (audioContextRef.current) void audioContextRef.current.close();
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       void supabase.from('detection_sessions').update({
