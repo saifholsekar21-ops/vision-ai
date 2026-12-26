@@ -138,3 +138,23 @@ input::placeholder{color:#657181}
 .metrics-footnote{margin:9px 0 0!important;color:#778493!important;font-size:10px!important;line-height:1.5!important}
 @media(max-width:600px){.performance-metrics{gap:6px}.performance-metrics>div{padding:9px 7px}.performance-metrics strong{font-size:13px}}
 .brand img{display:block;width:29px;height:29px;flex:none}
+
+
+/* VISION AI account access */
+.auth-box .logo{overflow:hidden}
+.auth-box .logo img{width:34px;height:34px;object-fit:contain}
+.oauth-button{width:100%;min-height:46px;display:flex;align-items:center;justify-content:center;gap:10px;border:1px solid #3a4654;border-radius:9px;background:#171f29;color:#eef3f7;font-size:13px;font-weight:700;transition:border-color .18s,background .18s}
+.oauth-button:hover:not(:disabled){border-color:#75866a;background:#202a34}
+.oauth-button svg{width:18px;height:18px}
+.oauth-button:disabled{opacity:.5;cursor:not-allowed}
+.auth-divider{display:flex;align-items:center;gap:12px;margin:19px 0;color:#748091;font:9px var(--mono);letter-spacing:1px}
+.auth-divider:before,.auth-divider:after{content:"";height:1px;flex:1;background:var(--line)}
+.auth-box form{margin-top:0}
+.auth-box form .primary{width:100%}
+.auth-box .switch{display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap}
+.local-mode{display:block;width:100%;margin-top:18px;padding:10px;border:0;background:transparent;color:#9aa5b3;font-size:11px}
+.local-mode:hover{color:var(--green);text-decoration:underline}
+.account-panel{margin:18px 0}
+.account-detail{display:flex;justify-content:space-between;gap:12px;padding-top:13px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.account-detail strong{color:#e9edf3;font-weight:600;overflow-wrap:anywhere}
+@media(max-width:600px){.account-detail{align-items:flex-start;flex-direction:column;gap:5px}}
