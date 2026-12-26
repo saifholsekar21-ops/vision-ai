@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { ObjectDetector } from '@mediapipe/tasks-vision';
+import { supabase } from '../lib/supabase';
 
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 type DetectionItem = { label: string; score: number };
 
-export default function CameraVision() {
+export default function CameraVision({ workspaceId, userId }: { workspaceId: string; userId: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const detectorRef = useRef<ObjectDetector | null>(null);
   const frameRef = useRef<number | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const lastSavedByLabel = useRef(new Map<string, number>());
+  const savedEventCount = useRef(0);
   const lastVideoTime = useRef(-1);
   const lastInferenceAt = useRef(0);
   const [running, setRunning] = useState(false);
@@ -29,6 +33,16 @@ export default function CameraVision() {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+
+    const sessionId = sessionIdRef.current;
+    sessionIdRef.current = null;
+    if (sessionId) {
+      void supabase.from('detection_sessions').update({
+        status: 'completed',
+        ended_at: new Date().toISOString(),
+        summary: { events_saved: savedEventCount.current, inference_provider: 'browser' },
+      }).eq('id', sessionId);
+    }
     setRunning(false);
     setDetections([]);
     setEngine('Stopped');
@@ -38,11 +52,21 @@ export default function CameraVision() {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     detectorRef.current?.close();
     streamRef.current?.getTracks().forEach((track) => track.stop());
+    const sessionId = sessionIdRef.current;
+    if (sessionId) {
+      void supabase.from('detection_sessions').update({
+        status: 'completed',
+        ended_at: new Date().toISOString(),
+        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', ended_by: 'navigation' },
+      }).eq('id', sessionId);
+    }
   }, []);
 
   async function startCamera() {
     setError('');
     setStarting(true);
+    savedEventCount.current = 0;
+    lastSavedByLabel.current.clear();
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera access requires HTTPS and a browser that supports getUserMedia.');
@@ -56,6 +80,44 @@ export default function CameraVision() {
       if (!video) throw new Error('Camera preview is unavailable.');
       video.srcObject = stream;
       await video.play();
+
+      const { data: existingSource, error: sourceLookupError } = await supabase
+        .from('vision_sources')
+        .select('id')
+        .eq('workspace_id', workspaceId)
+        .eq('name', 'Browser Camera')
+        .limit(1)
+        .maybeSingle();
+      if (sourceLookupError) throw new Error(`Could not load camera source: ${sourceLookupError.message}`);
+
+      let sourceId = existingSource?.id;
+      if (!sourceId) {
+        const { data: source, error: sourceError } = await supabase.from('vision_sources')
+          .insert({
+            workspace_id: workspaceId,
+            name: 'Browser Camera',
+            source_type: 'browser_camera',
+            created_by: userId,
+            metadata: { origin: 'web', label: stream.getVideoTracks()[0]?.label ?? 'Browser camera' },
+          })
+          .select('id')
+          .single();
+        if (sourceError) throw new Error(`Could not register camera source: ${sourceError.message}`);
+        sourceId = source.id;
+      }
+
+      const { data: session, error: sessionError } = await supabase.from('detection_sessions')
+        .insert({
+          workspace_id: workspaceId,
+          source_id: sourceId,
+          started_by: userId,
+          status: 'running',
+          inference_provider: 'browser',
+        })
+        .select('id')
+        .single();
+      if (sessionError) throw new Error(`Could not start detection session: ${sessionError.message}`);
+      sessionIdRef.current = session.id;
 
       let detector: ObjectDetector;
       try {
@@ -99,6 +161,7 @@ export default function CameraVision() {
             context.lineWidth = Math.max(2, canvas.width / 640);
             context.font = `600 ${Math.max(13, canvas.width / 55)}px sans-serif`;
             const next: DetectionItem[] = [];
+            const sessionId = sessionIdRef.current;
             for (const detection of result.detections) {
               const box = detection.boundingBox;
               const category = detection.categories[0];
@@ -115,6 +178,26 @@ export default function CameraVision() {
               context.fillRect(box.originX, textY - 21, textWidth + 14, 25);
               context.fillStyle = '#10160c';
               context.fillText(text, box.originX + 7, textY - 4);
+
+              const lastSaved = lastSavedByLabel.current.get(label) ?? 0;
+              if (sessionId && now - lastSaved >= 10000) {
+                lastSavedByLabel.current.set(label, now);
+                void supabase.from('detection_events').insert({
+                  workspace_id: workspaceId,
+                  session_id: sessionId,
+                  source_id: sourceId,
+                  created_by: userId,
+                  event_type: 'object_detected',
+                  object_class: label,
+                  label,
+                  confidence: score,
+                  bounding_box: { x: box.originX, y: box.originY, width: box.width, height: box.height },
+                  attributes: { inference_provider: 'browser', model: 'efficientdet_lite0' },
+                }).then(({ error: eventError }) => {
+                  if (eventError) setError(`Detection was not saved: ${eventError.message}`);
+                  else savedEventCount.current += 1;
+                });
+              }
             }
             setDetections(next);
           }
@@ -155,6 +238,7 @@ export default function CameraVision() {
           <p>Objects in the latest processed frame</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>
+          <p className="saved-events">{savedEventCount.current} event records saved in this session</p>
         </div>
         <div className="panel">
           <small>VISIBLE OBJECTS</small>
@@ -162,7 +246,7 @@ export default function CameraVision() {
             <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
           )}
         </div>
-        <p className="privacy-note">On-device processing: camera frames stay in this browser. The MediaPipe model and WebAssembly runtime are downloaded from their public hosting endpoints.</p>
+        <p className="privacy-note">On-device processing: camera frames stay in this browser. Detection metadata is saved to your private workspace. The MediaPipe model and WebAssembly runtime are downloaded from their public hosting endpoints.</p>
       </aside>
     </section>
   );
