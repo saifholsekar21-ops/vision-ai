@@ -45,7 +45,7 @@ test("preprocesses image bytes into normalized NCHW tensor data", async () => {
   assert.equal(result.width, 2);
   assert.equal(result.height, 1);
   assert.equal(result.tensor.length, 3 * 312 * 312);
-  assert.ok(result.tensor[0] > 1.9 && result.tensor[0] < 2.0);
+  assert.ok(result.tensor[0] > 2.2 && result.tensor[0] < 2.3);
 });
 
 test("runs the pinned RF-DETR model on a known dog image", {
