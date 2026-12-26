@@ -11,7 +11,8 @@ A standalone, browser-only computer-vision application built with React, TypeScr
 - WebGPU-preferred inference with WASM fallback
 - Lower-resolution camera capture to reduce preview and mask-rendering overhead
 - Segmentation model cached by the browser after its first download
-- Adaptive frame scheduling with inference-latency reporting and no parallel inference on the same stream
+- Device-aware adaptive inference scheduling based on reported RAM/CPU hints and measured inference duration, with no overlapping inference
+- Live completed-inference FPS, smoothed inference latency and browser-reported JavaScript heap telemetry (where supported)
 - Detection labels, confidence scores and session-only statistics held in memory
 - Optional locally generated detection sound, off by default
 
@@ -36,9 +37,12 @@ No environment variables or API keys are required.
 
 - The camera preview starts before the segmentation model is downloaded or initialized.
 - The first model download is approximately 123 MB. The app stores a copy in browser Cache Storage when available, and subsequent starts can reuse the cached model.
-- The camera requests a 640×480 stream by default (with browser-selected fallbacks), reducing preview and mask-rendering work compared with a 1280×720 stream.
+- The camera requests a stream capped at 640×480 (with browser-selected fallbacks), reducing camera decode and mask-rendering work compared with HD capture.
+- Inference scheduling adapts to device memory/CPU hints and the observed inference duration. It deliberately slows the sampling cadence when the device cannot keep up, rather than queueing frames and making the interface less responsive.
+- The live FPS metric counts completed inference cycles; latency is the smoothed `RunSegmentation` duration. The heap metric uses `performance.memory` where Chromium exposes it. It is JavaScript heap usage, not total process or GPU memory; other browsers show `N/A`.
+- The current model remains FP32. Alternative quantized exports are not enabled because model/runtime compatibility and mask parity have not been verified in this app. A smaller file alone is not proof of faster or equivalent browser segmentation.
 - WebGPU is preferred when supported. WASM is the compatibility fallback and can be substantially slower, especially on mobile or older hardware.
-- Actual inference speed depends on the device, browser, GPU driver, thermal state and execution provider. No fixed FPS guarantee is made.
+- Actual inference speed depends on the device, browser, GPU driver, thermal state and execution provider. No fixed FPS guarantee is made. Use the live metrics on each target device; they are runtime measurements, not pre-deployment benchmark claims.
 
 ## Privacy and limitations
 
