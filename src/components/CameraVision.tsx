@@ -1,21 +1,117 @@
 import { useEffect, useRef, useState } from 'react';
-import { ObjectDetector } from '@mediapipe/tasks-vision';
+import { initializeOnnxRuntimeWeb, Yolo } from 'yolo-onnx-web';
 import { supabase } from '../lib/supabase';
 
-const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+const MODEL_URL = 'https://huggingface.co/imagingforgood/rfdetr-seg-nano-coco-onnx/resolve/main/model.onnx';
+const WASM_PATH = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
+const COCO_LABELS = [
+  "background_class",
+  "person",
+  "bicycle",
+  "car",
+  "motorcycle",
+  "airplane",
+  "bus",
+  "train",
+  "truck",
+  "boat",
+  "traffic light",
+  "fire hydrant",
+  "unused_12",
+  "stop sign",
+  "parking meter",
+  "bench",
+  "bird",
+  "cat",
+  "dog",
+  "horse",
+  "sheep",
+  "cow",
+  "elephant",
+  "bear",
+  "zebra",
+  "giraffe",
+  "unused_26",
+  "backpack",
+  "umbrella",
+  "unused_29",
+  "unused_30",
+  "handbag",
+  "tie",
+  "suitcase",
+  "frisbee",
+  "skis",
+  "snowboard",
+  "sports ball",
+  "kite",
+  "baseball bat",
+  "baseball glove",
+  "skateboard",
+  "surfboard",
+  "tennis racket",
+  "bottle",
+  "unused_45",
+  "wine glass",
+  "cup",
+  "fork",
+  "knife",
+  "spoon",
+  "bowl",
+  "banana",
+  "apple",
+  "sandwich",
+  "orange",
+  "broccoli",
+  "carrot",
+  "hot dog",
+  "pizza",
+  "donut",
+  "cake",
+  "chair",
+  "couch",
+  "potted plant",
+  "bed",
+  "unused_66",
+  "dining table",
+  "unused_68",
+  "unused_69",
+  "toilet",
+  "unused_71",
+  "tv",
+  "laptop",
+  "mouse",
+  "remote",
+  "keyboard",
+  "cell phone",
+  "microwave",
+  "oven",
+  "toaster",
+  "sink",
+  "refrigerator",
+  "unused_83",
+  "book",
+  "clock",
+  "vase",
+  "scissors",
+  "teddy bear",
+  "hair drier",
+  "toothbrush"
+] as const;
+
 type DetectionItem = { label: string; score: number };
 
 export default function CameraVision({ workspaceId, userId }: { workspaceId: string; userId: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const detectorRef = useRef<ObjectDetector | null>(null);
+  const modelRef = useRef<Yolo | null>(null);
   const frameRef = useRef<number | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const lastSavedByLabel = useRef(new Map<string, number>());
   const savedEventCount = useRef(0);
-  const lastVideoTime = useRef(-1);
   const lastInferenceAt = useRef(0);
+  const processingRef = useRef(false);
+  const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -24,10 +120,12 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const [savedEvents, setSavedEvents] = useState(0);
 
   function stopCamera() {
+    runningRef.current = false;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
-    detectorRef.current?.close();
-    detectorRef.current = null;
+    const model = modelRef.current;
+    modelRef.current = null;
+    if (model) void model.dispose();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -41,7 +139,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       void supabase.from('detection_sessions').update({
         status: 'completed',
         ended_at: new Date().toISOString(),
-        summary: { events_saved: savedEventCount.current, inference_provider: 'browser' },
+        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', model: 'rfdetr_seg_nano' },
       }).eq('id', sessionId);
     }
     setRunning(false);
@@ -50,15 +148,18 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   }
 
   useEffect(() => () => {
+    runningRef.current = false;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-    detectorRef.current?.close();
+    const model = modelRef.current;
+    modelRef.current = null;
+    if (model) void model.dispose();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       void supabase.from('detection_sessions').update({
         status: 'completed',
         ended_at: new Date().toISOString(),
-        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', ended_by: 'navigation' },
+        summary: { events_saved: savedEventCount.current, inference_provider: 'browser', model: 'rfdetr_seg_nano', ended_by: 'navigation' },
       }).eq('id', sessionId);
     }
   }, []);
@@ -121,80 +222,117 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       if (sessionError) throw new Error(`Could not start detection session: ${sessionError.message}`);
       sessionIdRef.current = session.id;
 
-      let detector: ObjectDetector;
+      setEngine('Downloading instance-segmentation model (first run)…');
+      const modelResponse = await fetch(MODEL_URL);
+      if (!modelResponse.ok) throw new Error(`Could not download segmentation model: HTTP ${modelResponse.status}`);
+      const modelBytes = new Uint8Array(await modelResponse.arrayBuffer());
+      await initializeOnnxRuntimeWeb({ wasmPaths: WASM_PATH });
+
+      let model: Yolo;
       try {
-        detector = await ObjectDetector.createFromOptions({
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
-          runningMode: 'VIDEO',
-          scoreThreshold: 0.25,
-          maxResults: 30,
+        model = await Yolo.create({
+          model: modelBytes,
+          modelVersion: 'RFDETR',
+          modelType: 'Segmentation',
+          labels: [...COCO_LABELS],
+          imageResize: 'stretch',
+          executionProviders: ['webgpu', 'wasm'],
+          wasmPaths: WASM_PATH,
         });
-        setEngine('MediaPipe · GPU');
-      } catch {
-        detector = await ObjectDetector.createFromOptions({
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
-          runningMode: 'VIDEO',
-          scoreThreshold: 0.25,
-          maxResults: 30,
+        setEngine('RF-DETR Seg Nano · WebGPU');
+      } catch (gpuError) {
+        console.warn('WebGPU instance segmentation unavailable; retrying with WASM.', gpuError);
+        model = await Yolo.create({
+          model: modelBytes,
+          modelVersion: 'RFDETR',
+          modelType: 'Segmentation',
+          labels: [...COCO_LABELS],
+          imageResize: 'stretch',
+          executionProviders: ['wasm'],
+          wasmPaths: WASM_PATH,
         });
-        setEngine('MediaPipe · CPU');
+        setEngine('RF-DETR Seg Nano · WASM');
       }
-      detectorRef.current = detector;
+      modelRef.current = model;
+      runningRef.current = true;
       setRunning(true);
 
-      const drawLoop = () => {
+      const drawLoop = async () => {
         const currentVideo = videoRef.current;
         const canvas = canvasRef.current;
-        const activeDetector = detectorRef.current;
-        if (!currentVideo || !canvas || !activeDetector) return;
-        const context = canvas.getContext('2d');
-        if (context && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-            currentVideo.videoWidth > 0 && currentVideo.currentTime !== lastVideoTime.current) {
-          const now = performance.now();
-          if (now - lastInferenceAt.current >= 90) {
-            lastVideoTime.current = currentVideo.currentTime;
-            lastInferenceAt.current = now;
-            const result = activeDetector.detectForVideo(currentVideo, now);
-            if (canvas.width !== currentVideo.videoWidth || canvas.height !== currentVideo.videoHeight) {
-              canvas.width = currentVideo.videoWidth;
-              canvas.height = currentVideo.videoHeight;
-            }
-            context.clearRect(0, 0, canvas.width, canvas.height);
-            context.lineWidth = Math.max(2, canvas.width / 640);
-            context.font = `600 ${Math.max(13, canvas.width / 55)}px sans-serif`;
-            const next: DetectionItem[] = [];
-            const sessionId = sessionIdRef.current;
-            for (const detection of result.detections) {
-              const box = detection.boundingBox;
-              const category = detection.categories[0];
-              if (!box || !category) continue;
-              const label = category.categoryName || 'Object';
-              const score = category.score ?? 0;
-              next.push({ label, score });
-              context.strokeStyle = '#b8f36b';
-              context.fillStyle = '#b8f36b';
-              context.strokeRect(box.originX, box.originY, box.width, box.height);
-              const text = `${label} ${Math.round(score * 100)}%`;
-              const textWidth = context.measureText(text).width;
-              const textY = Math.max(22, box.originY - 8);
-              context.fillRect(box.originX, textY - 21, textWidth + 14, 25);
-              context.fillStyle = '#10160c';
-              context.fillText(text, box.originX + 7, textY - 4);
+        const activeModel = modelRef.current;
+        if (!runningRef.current || !currentVideo || !canvas || !activeModel) return;
+        const now = performance.now();
+        if (!processingRef.current && currentVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            currentVideo.videoWidth > 0 && now - lastInferenceAt.current >= 160) {
+          processingRef.current = true;
+          lastInferenceAt.current = now;
+          try {
+            const results = await activeModel.RunSegmentation(currentVideo, 0.35, 0.5, 0.7);
+            if (runningRef.current && modelRef.current === activeModel) {
+              if (canvas.width !== currentVideo.videoWidth || canvas.height !== currentVideo.videoHeight) {
+                canvas.width = currentVideo.videoWidth;
+                canvas.height = currentVideo.videoHeight;
+              }
+              const context = canvas.getContext('2d');
+              context?.clearRect(0, 0, canvas.width, canvas.height);
+              activeModel.drawSegmentations(currentVideo, results, canvas, {
+                segmentationRenderMode: 'mask',
+                drawSource: false,
+                drawSegmentationPixelMask: true,
+                pixelMaskOpacity: 74,
+                drawContour: true,
+                contourThickness: 3,
+                drawBoundingBoxes: false,
+                drawLabel: true,
+                drawConfidenceScore: true,
+                drawLabelBackground: true,
+                lineWidth: 2,
+                font: '600 16px sans-serif',
+                fontColor: '#f5ffe9',
+                boundingBoxHexColors: ['#b8f36b'],
+                resultOpacity: 0.22,
+              });
 
-              const lastSaved = lastSavedByLabel.current.get(label) ?? 0;
-              if (sessionId && now - lastSaved >= 10000) {
+              const next = results.map((item) => ({
+                label: item.label.name,
+                score: item.confidence,
+              }));
+              setDetections(next);
+
+              const activeSessionId = sessionIdRef.current;
+              for (const item of results) {
+                const label = item.label.name;
+                const lastSaved = lastSavedByLabel.current.get(label) ?? 0;
+                if (!activeSessionId || now - lastSaved < 10000) continue;
                 lastSavedByLabel.current.set(label, now);
+                const polygonGroups = activeModel.extractSegmentationPolygons(item, {
+                  imageWidth: currentVideo.videoWidth,
+                  imageHeight: currentVideo.videoHeight,
+                  maxPoints: 48,
+                });
+                const polygon = polygonGroups[0]?.slice(0, 48) ?? [];
+                const box = item.boundingBox;
                 void supabase.from('detection_events').insert({
                   workspace_id: workspaceId,
-                  session_id: sessionId,
+                  session_id: activeSessionId,
                   source_id: sourceId,
                   created_by: userId,
                   event_type: 'object_detected',
                   object_class: label,
                   label,
-                  confidence: score,
-                  bounding_box: { x: box.originX, y: box.originY, width: box.width, height: box.height },
-                  attributes: { inference_provider: 'browser', model: 'efficientdet_lite0' },
+                  confidence: item.confidence,
+                  bounding_box: {
+                    x: box.left,
+                    y: box.top,
+                    width: box.right - box.left,
+                    height: box.bottom - box.top,
+                  },
+                  attributes: {
+                    inference_provider: 'browser',
+                    model: 'rfdetr_seg_nano',
+                    segmentation_polygon: polygon,
+                  },
                 }).then(({ error: eventError }) => {
                   if (eventError) setError(`Detection was not saved: ${eventError.message}`);
                   else {
@@ -204,12 +342,15 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
                 });
               }
             }
-            setDetections(next);
+          } catch (cause) {
+            if (runningRef.current) setError(cause instanceof Error ? cause.message : 'Segmentation inference failed.');
+          } finally {
+            processingRef.current = false;
           }
         }
-        frameRef.current = requestAnimationFrame(drawLoop);
+        if (runningRef.current) frameRef.current = requestAnimationFrame(() => void drawLoop());
       };
-      frameRef.current = requestAnimationFrame(drawLoop);
+      frameRef.current = requestAnimationFrame(() => void drawLoop());
     } catch (cause) {
       stopCamera();
       setError(cause instanceof Error ? cause.message : 'Unable to start camera vision.');
@@ -222,36 +363,36 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     <section className="vision-layout">
       <div className="vision-main panel">
         <div className="vision-toolbar">
-          <div><small>CAMERA INPUT</small><h2>Live object detection · broad categories</h2></div>
+          <div><small>CAMERA INPUT</small><h2>Live instance segmentation</h2></div>
           <span className={running ? 'live-indicator active' : 'live-indicator'}>{running ? 'LIVE' : 'IDLE'}</span>
         </div>
         <div className="camera-stage">
           <video ref={videoRef} muted playsInline />
           <canvas ref={canvasRef} />
-          {!running && <div className="camera-placeholder"><span>◉</span><strong>Camera is off</strong><p>Start the camera to run on-device object detection.</p></div>}
+          {!running && <div className="camera-placeholder"><span>◉</span><strong>Camera is off</strong><p>Start the camera to outline each detected object's visible shape.</p></div>}
         </div>
         {error && <div className="error camera-error">{error}</div>}
         <div className="camera-actions">
-          {!running ? <button className="primary" onClick={() => void startCamera()} disabled={starting}>{starting ? 'Loading vision model…' : 'Start camera'}</button> : <button className="stop-button" onClick={stopCamera}>Stop camera</button>}
-          <span>Camera permission is requested only after you press Start.</span>
+          {!running ? <button className="primary" onClick={() => void startCamera()} disabled={starting}>{starting ? 'Loading segmentation model…' : 'Start camera'}</button> : <button className="stop-button" onClick={stopCamera}>Stop camera</button>}
+          <span>Instance segmentation runs in this browser. The model is downloaded once and then can be cached by the browser.</span>
         </div>
       </div>
       <aside className="vision-side">
         <div className="panel">
           <small>DETECTION SUMMARY</small>
           <div className="detection-total">{detections.length}</div>
-          <p>Objects detected in the latest frame · category labels only</p>
+          <p>Individual object masks in the latest frame.</p>
           <div className="engine-label">INFERENCE ENGINE</div>
           <strong className="engine-value">{engine}</strong>
           <p className="saved-events">{savedEvents} event records saved in this session</p>
         </div>
         <div className="panel">
-          <small>VISIBLE OBJECTS</small>
-          {detections.length === 0 ? <p className="empty-detections">No objects detected in the current frame.</p> : (
+          <small>SEGMENTED OBJECTS</small>
+          {detections.length === 0 ? <p className="empty-detections">No objects segmented in the current frame.</p> : (
             <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
           )}
         </div>
-        <p className="privacy-note">On-device processing: camera frames stay in this browser. Detection metadata is saved to your private workspace. The MediaPipe model and WebAssembly runtime are downloaded from their public hosting endpoints.</p>
+        <p className="privacy-note">On-device inference: camera frames remain in this browser. Only detection metadata and simplified object contours are saved to your private workspace. The segmentation model is downloaded from Hugging Face on first use.</p>
       </aside>
     </section>
   );
