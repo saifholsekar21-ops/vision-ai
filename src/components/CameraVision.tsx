@@ -432,19 +432,19 @@ export default function CameraVision() {
               }
 
               const currentLabels = new Set(next.map((item) => item.label));
-              const newlyVisible = [...currentLabels].some((label) => !previousLabelsRef.current.has(label));
+              const newlyDetectedCount = [...currentLabels].filter((label) => !previousLabelsRef.current.has(label)).length;
+              const newlyVisible = newlyDetectedCount > 0;
               if (newlyVisible && soundEnabledRef.current && completedAt - lastBuzzerAt.current >= 1400) {
                 playDetectionTone();
                 lastBuzzerAt.current = completedAt;
               }
-              previousLabelsRef.current = currentLabels;
 
               // Keep lightweight session statistics in memory only; nothing is sent to a server.
-              const newlyDetectedCount = [...currentLabels].filter((label) => !previousLabelsRef.current.has(label)).length;
               if (newlyDetectedCount > 0) {
                 savedEventCount.current += newlyDetectedCount;
                 setSavedEvents(savedEventCount.current);
               }
+              previousLabelsRef.current = currentLabels;
             }
           } catch (cause) {
             if (runningRef.current) setError(cause instanceof Error ? cause.message : 'Segmentation inference failed.');
