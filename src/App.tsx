@@ -1,8 +1,9 @@
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { authClient, isAuthConfigured } from './auth';
+import DeveloperDashboard from './components/DeveloperDashboard';
 
 const CameraVision = lazy(() => import('./components/CameraVision'));
-type Section = 'overview' | 'live';
+type Section = 'overview' | 'live' | 'developer';
 type AuthMode = 'signin' | 'signup';
 type AuthUser = { id: string; name?: string | null; email: string; image?: string | null };
 
@@ -97,19 +98,26 @@ function Workspace({ user, onSignOut }: { user: AuthUser | null; onSignOut?: () 
         <small>{user ? 'DEVELOPER WORKSPACE' : 'LOCAL WORKSPACE'}</small>
         <nav>
           <button className={section === 'overview' ? 'selected' : ''} onClick={() => setSection('overview')}>◈ Overview</button>
-          <button className={section === 'live' ? 'selected' : ''} onClick={() => setSection('live')}>▣ Live vision <em>NEW</em></button>
+          <button className={section === 'live' ? 'selected' : ''} onClick={() => setSection('live')}>▣ Live vision <em>LOCAL</em></button>
+          {user && <button className={section === 'developer' ? 'selected' : ''} onClick={() => setSection('developer')}>⌘ API platform</button>}
         </nav>
         {user ? <button className="signout" onClick={onSignOut}>Sign out</button> : <div className="privacy-note">Browser-only mode<br/>No account required</div>}
       </aside>
       <main className="dashboard">
         <header>
-          <div><small>{section === 'overview' ? 'OVERVIEW' : 'LIVE VISION'}</small><h1>{section === 'overview' ? 'Vision dashboard' : 'Live camera analysis'}</h1></div>
+          <div><small>{section === 'overview' ? 'OVERVIEW' : section === 'live' ? 'LIVE VISION' : 'DEVELOPER PLATFORM'}</small><h1>{section === 'overview' ? 'Vision dashboard' : section === 'live' ? 'Live camera analysis' : 'API keys & usage'}</h1></div>
           <span>{user ? user.email : 'Local processing'}</span>
         </header>
-        {section === 'overview' ? (
+        {section === 'developer' && user ? <DeveloperDashboard getToken={async () => {
+          if (!authClient) throw new Error('Authentication is not configured.');
+          const result = await authClient.token();
+          const token = result.data?.token;
+          if (!token) throw new Error('Your session token could not be refreshed. Please sign in again.');
+          return token;
+        }} /> : section === 'overview' ? (
           <>
             <h2>{user ? 'Developer workspace' : 'Your vision workspace'}</h2>
-            <p>{user ? 'Your VISION AI account is connected. API key management and hosted inference services are being added next.' : 'Run real-time object segmentation directly on this device. No sign-in or cloud account is required.'}</p>
+            <p>{user ? 'Your VISION AI account is connected. Manage API credentials, monitor usage and connect your applications to hosted inference.' : 'Run real-time object segmentation directly on this device. No sign-in or cloud account is required.'}</p>
             {user && <section className="panel account-panel"><small>ACCOUNT</small><h3>Signed in successfully</h3><p>Authentication is handled by Neon Managed Better Auth. Your account is ready for the API dashboard.</p><div className="account-detail"><span>Account email</span><strong>{user.email}</strong></div></section>}
             <div className="stats">
               <article><small>PROCESSING</small><strong>Local</strong></article>
@@ -125,7 +133,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser | null; onSignOut?: () 
                 <li>Neon PostgreSQL is the application database</li>
                 <li>RF-DETR Seg Nano runs locally in your browser</li>
               </ul>
-              <button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>
+              <div className="overview-actions"><button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>{user && <button className="secondary compact" onClick={() => setSection('developer')}>Manage API keys</button>}</div>
             </section>
           </>
         ) : <Suspense fallback={<div className="loading">VISION AI · Loading camera workspace…</div>}><CameraVision /></Suspense>}
