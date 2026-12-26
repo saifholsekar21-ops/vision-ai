@@ -37,3 +37,6 @@ jobs:
           node-version: 20
       - run: npm install --no-audit --no-fund
       - run: npm test
+      - name: End-to-end ONNX model smoke test
+        run: RUN_MODEL_INTEGRATION=1 npm test
+        timeout-minutes: 15
