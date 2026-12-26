@@ -111,6 +111,10 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const savedEventCount = useRef(0);
   const lastInferenceAt = useRef(0);
   const processingRef = useRef(false);
+  const soundEnabledRef = useRef(false);
+  const previousLabelsRef = useRef<Set<string>>(new Set());
+  const lastBuzzerAt = useRef(0);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -118,6 +122,89 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const [detections, setDetections] = useState<DetectionItem[]>([]);
   const [engine, setEngine] = useState('Not initialized');
   const [savedEvents, setSavedEvents] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [nvidiaPrompt, setNvidiaPrompt] = useState('List the visible objects, including everyday items and animals.');
+  const [nvidiaBusy, setNvidiaBusy] = useState(false);
+  const [nvidiaError, setNvidiaError] = useState('');
+  const [nvidiaResult, setNvidiaResult] = useState('');
+
+  function playDetectionTone() {
+    const audio = audioContextRef.current;
+    if (!audio || audio.state !== 'running') return;
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(880, audio.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(660, audio.currentTime + 0.11);
+    gain.gain.setValueAtTime(0.0001, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.16, audio.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.15);
+    oscillator.connect(gain);
+    gain.connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.16);
+  }
+
+  function toggleDetectionSound() {
+    const enabled = !soundEnabledRef.current;
+    soundEnabledRef.current = enabled;
+    setSoundEnabled(enabled);
+    if (!enabled) return;
+
+    try {
+      const audio = audioContextRef.current ?? new AudioContext();
+      audioContextRef.current = audio;
+      void audio.resume().then(() => playDetectionTone()).catch(() => {
+        soundEnabledRef.current = false;
+        setSoundEnabled(false);
+        setNvidiaError('The browser could not enable detection audio. Check your sound permissions.');
+      });
+    } catch {
+      soundEnabledRef.current = false;
+      setSoundEnabled(false);
+      setNvidiaError('This browser does not support detection audio.');
+    }
+  }
+
+  async function runNvidiaVisionCheck() {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || !runningRef.current) {
+      setNvidiaError('Start the camera before requesting NVIDIA analysis.');
+      return;
+    }
+
+    setNvidiaBusy(true);
+    setNvidiaError('');
+    setNvidiaResult('');
+    try {
+      const scale = Math.min(1, 640 / video.videoWidth, 360 / video.videoHeight);
+      const snapshot = document.createElement('canvas');
+      snapshot.width = Math.max(1, Math.round(video.videoWidth * scale));
+      snapshot.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = snapshot.getContext('2d');
+      if (!context) throw new Error('Could not capture a camera snapshot.');
+      context.drawImage(video, 0, 0, snapshot.width, snapshot.height);
+      const imageDataUrl = snapshot.toDataURL('image/jpeg', 0.72);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Your sign-in session expired. Sign in again.');
+
+      const response = await fetch('/api/nvidia-vision', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ imageDataUrl, prompt: nvidiaPrompt }),
+      });
+      const payload = await response.json() as { analysis?: string; error?: string; detail?: string };
+      if (!response.ok) throw new Error(payload.detail ? `${payload.error ?? 'NVIDIA request failed'}: ${payload.detail}` : payload.error ?? 'NVIDIA analysis failed.');
+      setNvidiaResult(payload.analysis ?? 'NVIDIA returned an empty result.');
+    } catch (cause) {
+      setNvidiaError(cause instanceof Error ? cause.message : 'NVIDIA vision analysis failed.');
+    } finally {
+      setNvidiaBusy(false);
+    }
+  }
 
   function stopCamera() {
     runningRef.current = false;
@@ -144,6 +231,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
     }
     setRunning(false);
     setDetections([]);
+    previousLabelsRef.current.clear();
     setEngine('Stopped');
   }
 
@@ -166,6 +254,8 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
 
   async function startCamera() {
     setError('');
+    setNvidiaError('');
+    setNvidiaResult('');
     setStarting(true);
     savedEventCount.current = 0;
     setSavedEvents(0);
@@ -299,6 +389,13 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
                 score: item.confidence,
               }));
               setDetections(next);
+              const currentLabels = new Set(next.map((item) => item.label));
+              const newlyVisible = [...currentLabels].some((label) => !previousLabelsRef.current.has(label));
+              if (newlyVisible && soundEnabledRef.current && now - lastBuzzerAt.current >= 1400) {
+                playDetectionTone();
+                lastBuzzerAt.current = now;
+              }
+              previousLabelsRef.current = currentLabels;
 
               const activeSessionId = sessionIdRef.current;
               for (const item of results) {
@@ -364,7 +461,12 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       <div className="vision-main panel">
         <div className="vision-toolbar">
           <div><small>CAMERA INPUT</small><h2>Live instance segmentation</h2></div>
-          <span className={running ? 'live-indicator active' : 'live-indicator'}>{running ? 'LIVE' : 'IDLE'}</span>
+          <div className="toolbar-controls">
+            <button type="button" className={soundEnabled ? 'sound-toggle enabled' : 'sound-toggle'} onClick={toggleDetectionSound} aria-pressed={soundEnabled}>
+              {soundEnabled ? '♫ Detection sound on' : '♫ Detection sound off'}
+            </button>
+            <span className={running ? 'live-indicator active' : 'live-indicator'}>{running ? 'LIVE' : 'IDLE'}</span>
+          </div>
         </div>
         <div className="camera-stage">
           <video ref={videoRef} muted playsInline />
@@ -374,7 +476,19 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         {error && <div className="error camera-error">{error}</div>}
         <div className="camera-actions">
           {!running ? <button className="primary" onClick={() => void startCamera()} disabled={starting}>{starting ? 'Loading segmentation model…' : 'Start camera'}</button> : <button className="stop-button" onClick={stopCamera}>Stop camera</button>}
-          <span>Instance segmentation runs in this browser. The model is downloaded once and then can be cached by the browser.</span>
+          <span>RF-DETR segmentation runs locally. NVIDIA analysis is an optional, one-frame cloud request.</span>
+        </div>
+        <div className="nvidia-controls">
+          <label htmlFor="nvidia-vision-prompt">NVIDIA vision prompt</label>
+          <div className="nvidia-action-row">
+            <input id="nvidia-vision-prompt" value={nvidiaPrompt} maxLength={300} onChange={(event) => setNvidiaPrompt(event.target.value)} placeholder="What should NVIDIA look for?" />
+            <button type="button" className="secondary-button" onClick={() => void runNvidiaVisionCheck()} disabled={!running || nvidiaBusy || !nvidiaPrompt.trim()}>
+              {nvidiaBusy ? 'Analyzing…' : 'Analyze with NVIDIA'}
+            </button>
+          </div>
+          <p className="nvidia-caption">Sends one resized JPEG snapshot (up to 640 × 360) to NVIDIA. It does not replace or redraw the local segmentation contours.</p>
+          {nvidiaError && <div className="error">{nvidiaError}</div>}
+          {nvidiaResult && <div className="nvidia-result"><small>NVIDIA · SECOND OPINION</small><pre>{nvidiaResult}</pre></div>}
         </div>
       </div>
       <aside className="vision-side">
@@ -392,7 +506,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
             <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
           )}
         </div>
-        <p className="privacy-note">On-device inference: camera frames remain in this browser. Only detection metadata and simplified object contours are saved to your private workspace. The segmentation model is downloaded from Hugging Face on first use.</p>
+        <p className="privacy-note">Live segmentation stays in this browser; only detection metadata and simplified contours are saved. NVIDIA analysis sends a single resized still frame only when you press Analyze with NVIDIA. The NVIDIA response is advisory and is not saved as a verified detection.</p>
       </aside>
     </section>
   );
