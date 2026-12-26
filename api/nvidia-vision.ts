@@ -72,9 +72,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           }],
           temperature: 0.1,
           top_p: 0.9,
-          max_tokens: 1200,
+          max_tokens: 1000,
           stream: false,
-          chat_template_kwargs: { enable_thinking: false },
+          reasoning_effort: 'none',
+          response_format: { type: 'json_object' },
         }),
         signal: controller.signal,
       });
