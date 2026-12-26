@@ -82,11 +82,10 @@ export default function App() {
             </div>
             <section className="panel">
               <small>INTEGRATION STATUS</small><h3>Workspace connected</h3>
-              <p>Supabase Auth and workspace-scoped database access are connected. Live segmentation runs locally in your browser. A still frame is sent to NVIDIA only when you explicitly request its optional vision analysis.</p>
+              <p>Supabase Auth and workspace-scoped database access are connected. Live segmentation runs locally in your browser; camera frames are not uploaded.</p>
               <ul>
                 <li>Supabase Auth · Connected</li><li>Workspace membership · Connected</li><li>Tenant RLS · Enabled and previously verified</li>
                 <li>Browser object detection · MediaPipe integration added</li><li>Detection sessions and events · Saved to Supabase</li>
-                <li>NVIDIA Nemotron 3.5 Super VL · Optional authenticated frame analysis</li>
               </ul>
               <button className="primary compact" onClick={() => setSection('live')}>Open live vision</button>
             </section>
