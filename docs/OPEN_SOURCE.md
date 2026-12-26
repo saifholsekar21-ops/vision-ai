@@ -5,7 +5,6 @@ VISION AI integrates focused upstream packages rather than bulk-copying reposito
 ## Integrated
 
 - **React 19 / TypeScript / Vite** — application UI and build tooling.
-- **Supabase JS** — email/password authentication, workspace metadata and event persistence. Workspace access is protected by database Row Level Security.
 - **yolo-onnx-web** — browser ONNX inference and segmentation rendering helpers. Upstream: https://github.com/freefer/yolo-onnx-web (MIT).
 - **ONNX Runtime Web** — WebGPU and WASM inference runtime, loaded by the segmentation package. Upstream: https://github.com/microsoft/onnxruntime.
 - **RF-DETR Seg Nano ONNX** — COCO-trained segmentation model. Model source: https://huggingface.co/imagingforgood/rfdetr-seg-nano-coco-onnx. Review the model repository's Apache-2.0 license and model card before redistributing weights.
