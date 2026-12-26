@@ -41,3 +41,6 @@ CREATE TABLE IF NOT EXISTS vision_api_rate_buckets (
   request_count integer NOT NULL DEFAULT 0,
   PRIMARY KEY (api_key_id, window_start)
 );
+
+CREATE INDEX IF NOT EXISTS idx_vision_api_rate_buckets_window ON vision_api_rate_buckets(window_start);
+CREATE INDEX IF NOT EXISTS idx_vision_api_requests_created_at ON vision_api_requests(created_at);
