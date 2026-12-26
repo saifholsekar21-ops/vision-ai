@@ -131,7 +131,7 @@ input::placeholder{color:#657181}
 
 
 /* Live performance telemetry */
-.performance-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.performance-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px}
 .performance-metrics>div{min-width:0;padding:10px 9px;border:1px solid var(--line);border-radius:8px;background:#0d131a}
 .performance-metrics small{display:block;margin-bottom:7px;font-size:9px;letter-spacing:.8px}
 .performance-metrics strong{display:block;overflow:hidden;color:#eef3f7;font:600 15px var(--mono);text-overflow:ellipsis;white-space:nowrap}
