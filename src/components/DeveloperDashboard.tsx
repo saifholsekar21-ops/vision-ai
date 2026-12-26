@@ -5,7 +5,8 @@ type Usage = { summary:{requests_30d:number;errors_30d:number}; recent:{route:st
 const API = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/,"");
 async function call<T>(path:string,token:string,init:RequestInit={}):Promise<T>{
  if(!API) throw new Error("VITE_API_BASE_URL is not configured.");
- const response=await fetch(API+path,{...init,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token,...init.headers}});
+ const headers=new Headers(init.headers); headers.set("Content-Type","application/json"); headers.set("Authorization","Bearer "+token);
+ const response=await fetch(API+path,{...init,headers});
  const body=await response.json().catch(()=>({}));
  if(!response.ok) throw new Error(body.message||body.error||"API request failed ("+response.status+")");
  return body as T;
