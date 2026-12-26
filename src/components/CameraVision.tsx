@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { initializeOnnxRuntimeWeb, Yolo } from 'yolo-onnx-web';
+import type { Yolo } from 'yolo-onnx-web';
 import { supabase } from '../lib/supabase';
 
 const MODEL_URL = 'https://huggingface.co/imagingforgood/rfdetr-seg-nano-coco-onnx/resolve/main/model.onnx';
@@ -387,10 +387,14 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       averageInferenceMs.current = 0;
       setInferenceMs(0);
 
-      setEngine('Downloading segmentation model…');
-      const modelBytes = await loadModelBytes(controller.signal, (percent) => {
+      setEngine('Loading inference engine and segmentation model…');
+      // Load the runtime code and the model at the same time, only after the
+      // camera preview is already visible.
+      const runtimePromise = import('yolo-onnx-web');
+      const modelBytesPromise = loadModelBytes(controller.signal, (percent) => {
         if (startToken === startTokenRef.current) setModelProgress(percent);
       });
+      const [{ initializeOnnxRuntimeWeb, Yolo }, modelBytes] = await Promise.all([runtimePromise, modelBytesPromise]);
       if (startToken !== startTokenRef.current) return;
 
       await initializeOnnxRuntimeWeb({ wasmPaths: WASM_PATH });
