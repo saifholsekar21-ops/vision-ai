@@ -370,9 +370,17 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         })
         .select('id')
         .single();
-      if (startToken !== startTokenRef.current) return;
       if (sessionError) throw new Error(`Could not start detection session: ${sessionError.message}`);
       sessionIdRef.current = session.id;
+      if (startToken !== startTokenRef.current) {
+        void supabase.from('detection_sessions').update({
+          status: 'completed',
+          ended_at: new Date().toISOString(),
+          summary: { events_saved: 0, inference_provider: 'browser', model: 'rfdetr_seg_nano', ended_by: 'cancelled_start' },
+        }).eq('id', session.id);
+        sessionIdRef.current = null;
+        return;
+      }
 
       lastInferenceAt.current = 0;
       lastUiUpdateAt.current = 0;
