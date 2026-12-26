@@ -125,10 +125,6 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
   const [inferenceMs, setInferenceMs] = useState(0);
   const averageInferenceMs = useRef(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
-  const [nvidiaPrompt, setNvidiaPrompt] = useState('List the visible objects, including everyday items and animals.');
-  const [nvidiaBusy, setNvidiaBusy] = useState(false);
-  const [nvidiaError, setNvidiaError] = useState('');
-  const [nvidiaResult, setNvidiaResult] = useState('');
 
   function playDetectionTone() {
     const audio = audioContextRef.current;
@@ -166,46 +162,6 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       soundEnabledRef.current = false;
       setSoundEnabled(false);
       setError('This browser does not support detection audio.');
-    }
-  }
-
-  async function runNvidiaVisionCheck() {
-    const video = videoRef.current;
-    if (!video || video.videoWidth === 0 || !runningRef.current) {
-      setNvidiaError('Start the camera before requesting NVIDIA analysis.');
-      return;
-    }
-
-    setNvidiaBusy(true);
-    setNvidiaError('');
-    setNvidiaResult('');
-    try {
-      const scale = Math.min(1, 640 / video.videoWidth, 360 / video.videoHeight);
-      const snapshot = document.createElement('canvas');
-      snapshot.width = Math.max(1, Math.round(video.videoWidth * scale));
-      snapshot.height = Math.max(1, Math.round(video.videoHeight * scale));
-      const context = snapshot.getContext('2d');
-      if (!context) throw new Error('Could not capture a camera snapshot.');
-      context.drawImage(video, 0, 0, snapshot.width, snapshot.height);
-      const imageDataUrl = snapshot.toDataURL('image/jpeg', 0.72);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Your sign-in session expired. Sign in again.');
-
-      const response = await fetch('/api/nvidia-vision', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ imageDataUrl, prompt: nvidiaPrompt }),
-      });
-      const payload = await response.json() as { analysis?: string; error?: string; detail?: string };
-      if (!response.ok) throw new Error(payload.detail ? `${payload.error ?? 'NVIDIA request failed'}: ${payload.detail}` : payload.error ?? 'NVIDIA analysis failed.');
-      setNvidiaResult(payload.analysis ?? 'NVIDIA returned an empty result.');
-    } catch (cause) {
-      setNvidiaError(cause instanceof Error ? cause.message : 'NVIDIA vision analysis failed.');
-    } finally {
-      setNvidiaBusy(false);
     }
   }
 
@@ -258,8 +214,6 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
 
   async function startCamera() {
     setError('');
-    setNvidiaError('');
-    setNvidiaResult('');
     setStarting(true);
     savedEventCount.current = 0;
     setSavedEvents(0);
@@ -489,19 +443,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
         {error && <div className="error camera-error">{error}</div>}
         <div className="camera-actions">
           {!running ? <button className="primary" onClick={() => void startCamera()} disabled={starting}>{starting ? 'Loading segmentation model…' : 'Start camera'}</button> : <button className="stop-button" onClick={stopCamera}>Stop camera</button>}
-          <span>RF-DETR segmentation runs locally. NVIDIA analysis is an optional, one-frame cloud request.</span>
-        </div>
-        <div className="nvidia-controls">
-          <label htmlFor="nvidia-vision-prompt">NVIDIA vision prompt</label>
-          <div className="nvidia-action-row">
-            <input id="nvidia-vision-prompt" value={nvidiaPrompt} maxLength={300} onChange={(event) => setNvidiaPrompt(event.target.value)} placeholder="What should NVIDIA look for?" />
-            <button type="button" className="secondary-button" onClick={() => void runNvidiaVisionCheck()} disabled={!running || nvidiaBusy || !nvidiaPrompt.trim()}>
-              {nvidiaBusy ? 'Analyzing…' : 'Analyze with NVIDIA'}
-            </button>
-          </div>
-          <p className="nvidia-caption">Sends one resized JPEG snapshot (up to 640 × 360) to NVIDIA. It does not replace or redraw the local segmentation contours.</p>
-          {nvidiaError && <div className="error">{nvidiaError}</div>}
-          {nvidiaResult && <div className="nvidia-result"><small>NVIDIA · SECOND OPINION</small><pre>{nvidiaResult}</pre></div>}
+          <span>RF-DETR segmentation runs locally in your browser. Camera frames are not uploaded.</span>
         </div>
       </div>
       <aside className="vision-side">
@@ -520,7 +462,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
             <ul className="detection-list">{detections.map((item, index) => <li key={`${item.label}-${index}`}><span>{item.label}</span><b>{Math.round(item.score * 100)}%</b></li>)}</ul>
           )}
         </div>
-        <p className="privacy-note">Live segmentation stays in this browser; only detection metadata and simplified contours are saved. NVIDIA analysis sends a single resized still frame only when you press Analyze with NVIDIA. The NVIDIA response is advisory and is not saved as a verified detection.</p>
+        <p className="privacy-note">Live segmentation stays in this browser; only detection metadata and simplified contours are saved. Camera frames are never uploaded.</p>
       </aside>
     </section>
   );
