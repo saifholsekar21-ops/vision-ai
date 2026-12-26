@@ -4,18 +4,17 @@ VISION AI integrates maintained upstream projects as dependencies instead of bul
 
 ## Integrated
 
-- **MediaPipe Tasks Vision** — `@mediapipe/tasks-vision`, Apache-2.0.
-  - Upstream: https://github.com/google-ai-edge/mediapipe
-  - Browser examples: https://github.com/google-ai-edge/mediapipe-samples-web
-  - Used for on-device object detection in the Live Vision screen.
-  - The app downloads the MediaPipe runtime and an EfficientDet Lite0 model when the user starts camera analysis.
+- **MediaPipe Tasks Vision** — `@mediapipe/tasks-vision`, Apache-2.0. Kept as an available dependency/reference; the current Live Vision segmentation component uses RF-DETR Seg Nano instead. Upstream: https://github.com/google-ai-edge/mediapipe
 
 ## Planned evaluations
 
 - **TanStack Query** — server-state caching if a richer API layer is added.
 - **TanStack Table** — detection event history and filtering.
 - **ByteTrack** — object identity continuity across frames; evaluate a browser-compatible implementation before adoption.
-- **OpenCV.js** — motion analysis only if profiling shows a need beyond MediaPipe.
+- **ByteTrack** — MIT-licensed upstream tracker for stable object IDs across frames; tracking improves continuity, not detector inference speed. Upstream: https://github.com/FoundationVision/ByteTrack.
+- **node-moving-things-tracker** — browser/Node JavaScript tracking-by-detection option; evaluate API maintenance and compatibility before adding. Upstream: https://github.com/opendatacam/node-moving-things-tracker.
+- **ONNX Runtime Web** — official WebGPU/WASM execution runtime and performance guidance. Upstream: https://github.com/microsoft/onnxruntime.
+- **OpenCV.js** — motion analysis only if profiling shows a need beyond the current segmentation pipeline.
 
 ## Integration policy
 
@@ -25,6 +24,10 @@ VISION AI integrates maintained upstream projects as dependencies instead of bul
 - Do not add dependencies without a feature that uses them.
 - Do not upload raw camera frames unless a feature requires it and the user explicitly enables it.
 
+
+## Instance segmentation
+
+- **Current live engine:** RF-DETR Seg Nano via `yolo-onnx-web`; do not run a second detector in parallel by default. The camera loop now permits inference to start as soon as the previous frame completes, with an 66 ms scheduling floor (the actual FPS remains limited by model latency and device capability).
 
 ## Instance segmentation (in progress)
 
