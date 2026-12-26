@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeDetections } from "../src/inference.js";
+import sharp from "sharp";
+import { decodeDetections, preprocessImage, runInference } from "../src/inference.js";
 
 const tensor = (dims, data) => ({ dims, data });
 
@@ -36,4 +37,27 @@ test("rejects an incompatible model tensor contract", () => {
   const labels = tensor([1, 1, 80], new Float32Array(80));
   const masks = tensor([1, 1, 2, 2], new Float32Array(4));
   assert.throws(() => decodeDetections({ dets, labels, masks }, 10, 10), /dimensions/);
+});
+
+test("preprocesses image bytes into normalized NCHW tensor data", async () => {
+  const png = await sharp({ create: { width: 2, height: 1, channels: 3, background: { r: 255, g: 0, b: 0 } } }).png().toBuffer();
+  const result = await preprocessImage(png);
+  assert.equal(result.width, 2);
+  assert.equal(result.height, 1);
+  assert.equal(result.tensor.length, 3 * 312 * 312);
+  assert.ok(result.tensor[0] > 1.9 && result.tensor[0] < 2.0);
+});
+
+test("runs the pinned RF-DETR model on a known dog image", {
+  skip: process.env.RUN_MODEL_INTEGRATION !== "1",
+  timeout: 300000
+}, async () => {
+  const response = await fetch("https://media.roboflow.com/dog.jpg", { signal: AbortSignal.timeout(60000) });
+  assert.equal(response.ok, true, "sample image must be reachable");
+  const image = Buffer.from(await response.arrayBuffer());
+  const result = await runInference(image, { threshold: 0.35, maxDetections: 100 });
+  assert.equal(result.id, "rfdetr-seg-nano");
+  assert.ok(result.image.width > 0 && result.image.height > 0);
+  assert.ok(result.data.some((item) => item.class_id === 18 && item.label === "dog"), "expected at least one dog detection");
+  assert.ok(result.data.every((item) => item.mask.width === 78 && item.mask.height === 78));
 });
