@@ -1,62 +1,144 @@
 # VISION AI
 
-A standalone, browser-only computer-vision application built with React, TypeScript, Vite and RF-DETR Seg Nano.
+VISION AI is an open-source computer-vision application with two distinct execution modes:
 
-## Current capabilities
+1. **Private browser-local vision:** live camera segmentation runs on the user's device. Camera frames are not uploaded.
+2. **Developer inference API:** an authenticated API accepts still images and runs RF-DETR Seg Nano on a separate server when hosted inference is enabled.
 
-- No account, authentication provider, database, backend or server API required
-- Camera preview appears as soon as browser permission is granted; model loading happens after the preview starts
-- Live instance segmentation with RF-DETR Seg Nano
-- Per-object pixel masks and shape-following contours without rectangular bounding-box overlays
-- WebGPU-preferred inference with WASM fallback
-- Lower-resolution camera capture to reduce preview and mask-rendering overhead
-- Segmentation model cached by the browser after its first download
-- Device-aware adaptive inference scheduling based on reported RAM/CPU hints and measured inference duration, with no overlapping inference
-- Live completed-inference FPS, smoothed inference latency, model startup duration and browser-reported memory telemetry (where supported)
-- Detection labels, confidence scores and session-only statistics held in memory
-- Optional locally generated detection sound, off by default
+## Current status
+
+- Browser-local camera segmentation: implemented.
+- Neon Managed Better Auth (email/password and GitHub OAuth): integrated; verify provider credentials and callback configuration in your own deployment.
+- Developer dashboard and API key lifecycle: implemented.
+- Neon PostgreSQL usage records and per-key rate limiting: implemented.
+- Render API service: deployed.
+- Server-side RF-DETR ONNX runner: implemented behind the `INFERENCE_ENABLED` deployment flag.
+- Production inference parity, load, and memory testing: still required before a public hosted-inference launch.
+
+API request logs are retained for 90 days and expired rate-limit buckets are periodically cleaned up. The hosted model is 122,833,543 bytes. The service downloads it on first inference, verifies its SHA-256 digest, and caches it in the instance's temporary directory. Temporary files can be lost when a host restarts. A production deployment needs suitable memory/CPU or GPU capacity and a persistent model cache. Do not enable hosted inference on an undersized instance.
 
 ## Architecture
 
-- **Web app:** React + TypeScript + Vite, deployable to Vercel as a static site
-- **Live segmentation:** RF-DETR Seg Nano ONNX in the browser using `yolo-onnx-web`
-- **Storage:** none; detection statistics reset when the page is refreshed or closed
+- **Web app:** React 19, TypeScript, Vite, deployed on Vercel.
+- **Local inference:** RF-DETR Seg Nano ONNX through `yolo-onnx-web`, using WebGPU where available and WASM fallback.
+- **Authentication:** Neon Managed Better Auth.
+- **Database:** Neon PostgreSQL. API keys are stored as SHA-256 hashes only.
+- **API:** Node.js 20+, Express, ONNX Runtime Node and Sharp, deployed separately on Render.
+- **Model:** RF-DETR Seg Nano COCO ONNX. The model is Apache-2.0; see `THIRD_PARTY_NOTICES.md`.
 
-Camera frames and continuous segmentation stay in the browser. No camera frames or detection metadata are sent to a backend.
+## Hosted API
 
-## Local setup
+Base URL: configure `VITE_API_BASE_URL` to your API service.
 
-1. Install Node.js 20 or newer.
-2. Run `npm install`.
-3. Run `npm run dev` and open the local Vite URL.
-4. Run `npm run typecheck` and `npm run build` before submitting changes.
+All API-key requests use:
 
-No environment variables or API keys are required.
+```http
+Authorization: Bearer vai_your_api_key
+```
 
-## Camera performance notes
+### List models
 
-- The camera preview starts before the segmentation model is downloaded or initialized.
-- The first model download is approximately 123 MB. The app stores a copy in browser Cache Storage when available, and subsequent starts can reuse the cached model.
-- The camera requests a stream capped at 640×480 (with browser-selected fallbacks), reducing camera decode and mask-rendering work compared with HD capture.
-- Inference scheduling adapts to device memory/CPU hints and the observed inference duration. It deliberately slows the sampling cadence when the device cannot keep up, rather than queueing frames and making the interface less responsive.
-- The live FPS metric counts completed inference cycles; latency is the smoothed `RunSegmentation` duration; model-ready time includes model download/runtime initialization. The memory metric uses `performance.measureUserAgentSpecificMemory()` where permitted, falling back to Chromium's `performance.memory`. The browser estimate/JS heap is not GPU VRAM; unsupported browsers show `N/A`.
-- The current model remains FP32. Alternative quantized exports are not enabled because model/runtime compatibility and mask parity have not been verified in this app. A smaller file alone is not proof of faster or equivalent browser segmentation.
-- WebGPU is preferred when supported. WASM is the compatibility fallback and can be substantially slower, especially on mobile or older hardware.
-- Actual inference speed depends on the device, browser, GPU driver, thermal state and execution provider. No fixed FPS guarantee is made. Use the live metrics on each target device; they are runtime measurements, not pre-deployment benchmark claims.
+```bash
+curl https://YOUR_API_HOST/v1/models \
+  -H "Authorization: Bearer $VISION_AI_API_KEY"
+```
 
-## Privacy and limitations
+### Run segmentation
 
-- Camera access is explicit and can be stopped at any time.
-- Live RF-DETR inference and detection statistics run locally in the browser.
-- No authentication, database, analytics service, telemetry endpoint or cloud storage is configured by this app.
-- The model itself is downloaded from Hugging Face on first use; the app does not upload camera frames or detection results.
-- The COCO-trained RF-DETR model recognizes a fixed set of categories, not every object in the world.
-- Detection sound is generated locally by the browser and is off by default.
+Send a JPEG, PNG or WebP as the raw request body (maximum 8 MB):
 
-## Deployment
+```bash
+curl https://YOUR_API_HOST/v1/inference \
+  -H "Authorization: Bearer $VISION_AI_API_KEY" \
+  -H "Content-Type: image/jpeg" \
+  --data-binary @image.jpg
+```
 
-Deploy the repository to Vercel using the Vite preset, `npm run build` as the build command and `dist` as the output directory. No environment variables are needed.
+Or send JSON with a base64-encoded image:
 
-## Open-source components
+```json
+{
+  "image_base64": "BASE64_ENCODED_IMAGE",
+  "threshold": 0.5,
+  "max_detections": 100
+}
+```
 
-See [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md) for upstream repositories, licenses and model notes. ByteTrack is a possible future tracking layer for stable object IDs; it does not make the segmentation model itself run faster.
+The response contains:
+- `data[].class_id`, `label`, and `score`
+- `bbox_xyxy`: pixel coordinates in the original image
+- `mask`: 78×78 binary mask encoded as base64 `uint8` values (0 or 1)
+- `usage.inference_ms` and `usage.detections`
+
+The endpoint processes still images, not live camera streams. It does not store the uploaded image. Do not send sensitive images unless your deployment's privacy and retention policy permits it.
+
+### API endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Database-backed service health |
+| GET | `/dashboard/keys` | List the signed-in user's API keys |
+| POST | `/dashboard/keys` | Create an API key; plaintext returned once |
+| POST | `/dashboard/keys/:id/revoke` | Revoke an owned key |
+| GET | `/dashboard/usage` | Request counts and recent activity |
+| GET | `/dashboard/platform` | Hosted inference configuration status |
+| GET | `/v1/models` | API-key authenticated model catalogue |
+| POST | `/v1/inference` | API-key authenticated image segmentation |
+
+## Configuration
+
+### Web app
+
+Copy `.env.example` to `.env.local`:
+
+- `VITE_NEON_AUTH_URL`: Neon Managed Auth endpoint.
+- `VITE_API_BASE_URL`: hosted API base URL.
+
+### API service
+
+Copy `server/.env.example` to `server/.env`:
+
+- `DATABASE_URL`: Neon application database connection string.
+- `AUTH_JWKS_URL`: Neon Auth JWKS endpoint.
+- `AUTH_ISSUER`: optional exact issuer constraint.
+- `APP_ORIGINS`: comma-separated allowed browser origins; configure explicitly.
+- `API_KEY_RATE_LIMIT_PER_MINUTE`: per-key request limit.
+- `INFERENCE_ENABLED`: set to `true` only after the service has enough memory/CPU and the model integration has passed validation.
+- `RFDETR_MODEL_URL` and `RFDETR_MODEL_SHA256`: optional model URL and pinned SHA-256.
+- `ORT_NUM_THREADS`: CPU inference thread count (default 2).
+
+Apply `server/db/schema.sql` to the Neon application branch before starting the API.
+
+## Local development
+
+Web app:
+
+```bash
+npm install
+npm run typecheck
+npm run build
+npm run dev
+```
+
+API service:
+
+```bash
+cd server
+npm install
+npm test
+npm start
+```
+
+The API service runs its unit tests before starting.
+
+## Security
+
+- Never put API keys or database credentials in Vite environment variables, frontend code, or Git.
+- API keys are random secrets; only SHA-256 hashes are stored.
+- Revoke any key that was exposed in a chat, issue, screenshot, log, or commit.
+- Use HTTPS, explicit CORS origins, a production Neon branch, backups, and a deployment with enough resources.
+- Review `SECURITY.md` before deploying publicly.
+
+## License
+
+The original VISION AI application code is MIT licensed. Third-party packages and model weights retain their own licenses; see `THIRD_PARTY_NOTICES.md`.
