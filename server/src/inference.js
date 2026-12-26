@@ -131,10 +131,12 @@ export async function getInferenceSession() {
   if (!sessionPromise) {
     sessionPromise = (async () => {
       const modelPath = await ensureModel();
+      const requestedThreads = Number(process.env.ORT_NUM_THREADS || 2);
+      const threadCount = Number.isInteger(requestedThreads) ? Math.max(1, Math.min(2, requestedThreads)) : 2;
       const session = await ort.InferenceSession.create(modelPath, {
         executionProviders: ["cpu"],
         graphOptimizationLevel: "all",
-        intraOpNumThreads: Math.max(1, Math.min(2, Number(process.env.ORT_NUM_THREADS || 2))),
+        intraOpNumThreads: threadCount,
         interOpNumThreads: 1
       });
       const input = session.inputNames[0];
