@@ -12,7 +12,7 @@ A standalone, browser-only computer-vision application built with React, TypeScr
 - Lower-resolution camera capture to reduce preview and mask-rendering overhead
 - Segmentation model cached by the browser after its first download
 - Device-aware adaptive inference scheduling based on reported RAM/CPU hints and measured inference duration, with no overlapping inference
-- Live completed-inference FPS, smoothed inference latency and browser-reported JavaScript heap telemetry (where supported)
+- Live completed-inference FPS, smoothed inference latency, model startup duration and browser-reported memory telemetry (where supported)
 - Detection labels, confidence scores and session-only statistics held in memory
 - Optional locally generated detection sound, off by default
 
@@ -39,7 +39,7 @@ No environment variables or API keys are required.
 - The first model download is approximately 123 MB. The app stores a copy in browser Cache Storage when available, and subsequent starts can reuse the cached model.
 - The camera requests a stream capped at 640×480 (with browser-selected fallbacks), reducing camera decode and mask-rendering work compared with HD capture.
 - Inference scheduling adapts to device memory/CPU hints and the observed inference duration. It deliberately slows the sampling cadence when the device cannot keep up, rather than queueing frames and making the interface less responsive.
-- The live FPS metric counts completed inference cycles; latency is the smoothed `RunSegmentation` duration. The memory metric uses `performance.measureUserAgentSpecificMemory()` where permitted, falling back to Chromium's `performance.memory`. The browser estimate/JS heap is not GPU VRAM; unsupported browsers show `N/A`.
+- The live FPS metric counts completed inference cycles; latency is the smoothed `RunSegmentation` duration; model-ready time includes model download/runtime initialization. The memory metric uses `performance.measureUserAgentSpecificMemory()` where permitted, falling back to Chromium's `performance.memory`. The browser estimate/JS heap is not GPU VRAM; unsupported browsers show `N/A`.
 - The current model remains FP32. Alternative quantized exports are not enabled because model/runtime compatibility and mask parity have not been verified in this app. A smaller file alone is not proof of faster or equivalent browser segmentation.
 - WebGPU is preferred when supported. WASM is the compatibility fallback and can be substantially slower, especially on mobile or older hardware.
 - Actual inference speed depends on the device, browser, GPU driver, thermal state and execution provider. No fixed FPS guarantee is made. Use the live metrics on each target device; they are runtime measurements, not pre-deployment benchmark claims.
