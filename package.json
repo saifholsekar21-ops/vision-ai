@@ -14,7 +14,8 @@
     "@supabase/supabase-js": "^2.90.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "yolo-onnx-web": "^0.1.7"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
