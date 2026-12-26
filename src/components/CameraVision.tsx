@@ -333,6 +333,13 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       setRunning(true);
       setEngine('Camera ready · loading segmentation model…');
 
+      // Begin the runtime-code and model downloads while Supabase registers
+      // the camera session, so network waits overlap instead of stacking.
+      const runtimePromise = import('yolo-onnx-web');
+      const modelBytesPromise = loadModelBytes(controller.signal, (percent) => {
+        if (startToken === startTokenRef.current) setModelProgress(percent);
+      });
+
       const { data: existingSource, error: sourceLookupError } = await supabase
         .from('vision_sources')
         .select('id')
@@ -387,13 +394,7 @@ export default function CameraVision({ workspaceId, userId }: { workspaceId: str
       averageInferenceMs.current = 0;
       setInferenceMs(0);
 
-      setEngine('Loading inference engine and segmentation model…');
-      // Load the runtime code and the model at the same time, only after the
-      // camera preview is already visible.
-      const runtimePromise = import('yolo-onnx-web');
-      const modelBytesPromise = loadModelBytes(controller.signal, (percent) => {
-        if (startToken === startTokenRef.current) setModelProgress(percent);
-      });
+      setEngine('Initializing segmentation engine…');
       const [{ initializeOnnxRuntimeWeb, Yolo }, modelBytes] = await Promise.all([runtimePromise, modelBytesPromise]);
       if (startToken !== startTokenRef.current) return;
 
